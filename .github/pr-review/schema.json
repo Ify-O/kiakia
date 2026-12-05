@@ -1,0 +1,46 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "findings", "checks"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["approve", "request_changes"]},
+    "summary": {"type": "string", "description": "2 to 6 sentences: what the PR does and the overall judgement."},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "category", "title", "detail"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["blocking", "should_fix", "nit"]},
+          "category": {
+            "type": "string",
+            "enum": ["correctness", "security", "architecture", "migrations", "contract", "tests", "personal_data", "other"]
+          },
+          "file": {"type": "string", "description": "Repo-relative path, if the finding is about one file."},
+          "line": {"type": "integer", "description": "Line number in the NEW version of the file, if any."},
+          "title": {"type": "string", "description": "One short line."},
+          "detail": {"type": "string", "description": "What is wrong and a concrete scenario where it goes wrong."},
+          "suggestion": {"type": "string", "description": "How to fix it."}
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "description": "One entry per review area in the guide.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["area", "status", "note"],
+        "properties": {
+          "area": {
+            "type": "string",
+            "enum": ["correctness", "security", "architecture", "migrations", "contract", "tests", "personal_data"]
+          },
+          "status": {"type": "string", "enum": ["pass", "concern", "fail", "not_applicable"]},
+          "note": {"type": "string"}
+        }
+      }
+    }
+  }
+}
