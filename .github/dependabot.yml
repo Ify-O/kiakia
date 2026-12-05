@@ -12,6 +12,11 @@ updates:
     schedule: { interval: weekly }
     groups:
       web: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      # openapi-typescript (it generates src/api/schema.d.ts) needs TypeScript 5: TypeScript 7
+      # broke `npm ci` on main (PR #18). Remove this when openapi-typescript supports 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
