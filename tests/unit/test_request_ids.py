@@ -35,7 +35,7 @@ def test_every_response_gets_an_id_and_a_plain_given_one_is_kept():
 
 def test_log_lines_carry_the_request_id_and_stay_redacted():
     out = io.StringIO()
-    setup_logging(logging.INFO, out, json_lines=True)
+    setup_logging(logging.DEBUG, out, json_lines=True)
     try:
         TestClient(make_app()).get("/x", headers={"X-Request-Id": "req-1"})
     finally:

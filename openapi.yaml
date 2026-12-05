@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.9.0
+  version: 1.9.1
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -1450,7 +1450,8 @@ components:
           enum: [ok]
         database:
           type: string
-          enum: [ok]
+          enum: [ok, not-checked]
+          description: "`not-checked` from `/health/live`, which doesn't call the database."
         demoMode:
           type: boolean
           description: True when running on the demo database with fake customers (docs/adr/0008).

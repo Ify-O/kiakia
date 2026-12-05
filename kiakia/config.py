@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     run_history_days: int = Field(default=90, ge=1, le=3650, validation_alias="RUN_HISTORY_DAYS")
     # Paid triage runs per day, across the API and the watcher (review SEC-4). 0 = no paid runs.
     triage_daily_limit: int = Field(default=200, ge=0, le=100_000, validation_alias="TRIAGE_DAILY_LIMIT")
+    # The web app's port, the only page allowed to call the API (api/guard.py). Change it to run a
+    # second copy next to the usual one; web/vite.config.ts reads the same variable.
+    web_port: Port = Field(default=5173, validation_alias="KIAKIA_WEB_PORT")
 
     @field_validator("db_password")
     @classmethod

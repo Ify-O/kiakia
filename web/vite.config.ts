@@ -8,12 +8,15 @@ import { defineConfig, loadEnv, type ProxyOptions } from "vite";
 // ../.kiakia/.env (made by scripts/start.sh before anything starts). It is only used here, in
 // the dev server: the browser and the built app never see it (only VITE_* values reach them).
 export default defineConfig(({ mode }) => {
-  const token = loadEnv(mode, new URL("../.kiakia", import.meta.url).pathname, "KIAKIA_").KIAKIA_API_TOKEN ?? "";
-  const api: ProxyOptions = { target: "http://127.0.0.1:8000", headers: token ? { "X-Kiakia-Token": token } : {} };
+  const env = loadEnv(mode, new URL("../.kiakia", import.meta.url).pathname, "KIAKIA_");
+  const token = env.KIAKIA_API_TOKEN ?? "";
+  // KIAKIA_API_PORT / KIAKIA_WEB_PORT run a second copy next to the usual one (e.g. a demo check).
+  const apiPort = Number(env.KIAKIA_API_PORT ?? 8000);
+  const api: ProxyOptions = { target: `http://127.0.0.1:${apiPort}`, headers: token ? { "X-Kiakia-Token": token } : {} };
   return {
     plugins: [react()],
     server: {
-      port: 5173,
+      port: Number(env.KIAKIA_WEB_PORT ?? 5173),
       proxy: { "/v1": api, "/health": api },
     },
   };

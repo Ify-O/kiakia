@@ -126,7 +126,7 @@ def create_app(
     # localhost (review finding M6).
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
     # A per-install token on every /v1 call, and no cross-site requests (review SEC-3, guard.py).
-    origins = frozenset(f"http://{h}:{p}" for h in allowed_hosts for p in (5173, 8000))
+    origins = frozenset(f"http://{h}:{p}" for h in allowed_hosts for p in (settings.web_port, 8000))
     api.add_middleware(ApiGuard, token=token, allowed_origins=origins)
     # Added last = runs first, so even a refused Host (400) gets the headers.
     api.add_middleware(SecurityHeaders)
@@ -354,7 +354,7 @@ def create_app(
     # ready = it can do its work (the database answers), for "send it traffic?" checks (ARC-13).
     @api.get("/health/live", response_model=HealthOut, response_model_by_alias=True)
     def get_liveness() -> HealthOut:
-        return HealthOut(demo_mode=settings.demo_mode)
+        return HealthOut(database="not-checked", demo_mode=settings.demo_mode)
 
     @api.get("/health/ready", response_model=HealthOut, response_model_by_alias=True)
     @api.get("/health", response_model=HealthOut, response_model_by_alias=True)

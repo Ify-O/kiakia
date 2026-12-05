@@ -718,8 +718,11 @@ export interface components {
         Health: {
             /** @enum {string} */
             status: "ok";
-            /** @enum {string} */
-            database: "ok";
+            /**
+             * @description `not-checked` from `/health/live`, which doesn't call the database.
+             * @enum {string}
+             */
+            database: "ok" | "not-checked";
             /** @description True when running on the demo database with fake customers (docs/adr/0008). */
             demoMode: boolean;
         };
