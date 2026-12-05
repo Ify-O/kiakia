@@ -114,3 +114,15 @@ def test_forgetting_a_customer_deletes_their_triage(store, conn):
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM triage_results")
         assert cur.fetchone()[0] == 0
+
+
+def test_budget_counts_runs_per_day_and_agent_and_stops_at_the_limit(conn):
+    """Review SEC-4: one atomic statement, so the API and the watcher share one budget."""
+    from datetime import date
+
+    store = PostgresStore(conn)
+    day, tomorrow = date(2026, 12, 5), date(2026, 12, 6)
+    assert [store.use_run("claude", day, 2) for _ in range(3)] == [True, True, False]
+    assert store.use_run("claude", tomorrow, 2) is True
+    assert store.use_run("other-model", day, 2) is True
+    assert store.use_run("claude", day, 0) is False

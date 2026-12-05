@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.6.0
+  version: 1.7.0
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -15,6 +15,8 @@ info:
     - Errors use **RFC 9457 Problem Details** (`application/problem+json`, see `docs/adr/0002`).
     - Fields that can be empty are marked nullable (`type: [string, "null"]`); they're always
       present in responses, never omitted.
+    - Every `/v1` call needs the install's token in `X-Kiakia-Token`, and calls from other websites
+      are refused (401 / 403). `/health` is open.
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -27,7 +29,8 @@ servers:
     description: Local development (the API runs on your own laptop)
 
 # No authentication yet: the API only runs locally. Staff logins come with the multi-user work.
-security: []
+security:
+  - apiToken: []
 
 tags:
   - name: Conversations
@@ -104,6 +107,10 @@ paths:
                 $ref: "#/components/schemas/ConversationPage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -126,6 +133,10 @@ paths:
                 $ref: "#/components/schemas/ConversationDetail"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -159,6 +170,10 @@ paths:
                 $ref: "#/components/schemas/ConversationDetail"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -188,6 +203,10 @@ paths:
                 $ref: "#/components/schemas/MessagePage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -247,6 +266,10 @@ paths:
                 $ref: "#/components/schemas/Message"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -279,6 +302,10 @@ paths:
                 $ref: "#/components/schemas/Triage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -303,6 +330,10 @@ paths:
                 $ref: "#/components/schemas/Triage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -334,6 +365,10 @@ paths:
                 $ref: "#/components/schemas/Proposal"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -349,6 +384,10 @@ paths:
           description: Discarded. Asking again returns 404.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -386,6 +425,10 @@ paths:
                 $ref: "#/components/schemas/FeedPage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -431,6 +474,10 @@ paths:
                 $ref: "#/components/schemas/CustomerPage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -453,6 +500,10 @@ paths:
                 $ref: "#/components/schemas/CustomerDetail"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -473,6 +524,10 @@ paths:
           description: Forgotten. Asking again returns 404.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -520,6 +575,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -549,6 +608,10 @@ paths:
                 $ref: "#/components/schemas/InboxStats"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -600,6 +663,10 @@ paths:
                 contentEncoding: binary
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -608,6 +675,7 @@ paths:
   /health:
     get:
       operationId: getHealth
+      security: []
       tags: [Health]
       summary: Health check
       description: "`200` when the API and its database work; `503` when the database is unreachable."
@@ -622,6 +690,15 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
 
 components:
+  securitySchemes:
+    apiToken:
+      type: apiKey
+      in: header
+      name: X-Kiakia-Token
+      description: |
+        A secret made once per install and kept in `.kiakia/.env` (owner-only permissions).
+        The web app never sees it: the Vite dev server adds it to every /v1 call it forwards.
+        Requests from other websites are refused even with it (review SEC-3).
   parameters:
     ConversationId:
       name: conversationId
@@ -1384,6 +1461,30 @@ components:
             $ref: "#/components/schemas/FieldError"
 
   responses:
+    Unauthorized:
+      description: The `X-Kiakia-Token` header is missing or wrong (review SEC-3). The web app's dev server adds it.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://kiakia.app/problems/unauthorized
+            title: Missing or wrong API token
+            status: 401
+            detail: Send the install's token in X-Kiakia-Token (the web app does this for you).
+            instance: /v1/conversations
+    Forbidden:
+      description: The request came from another website (`Sec-Fetch-Site` or `Origin`), so it is refused.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://kiakia.app/problems/cross-site-request
+            title: Requests from other sites are refused
+            status: 403
+            detail: Kiakia only answers its own pages.
+            instance: /v1/conversations
     BadRequest:
       description: The request is malformed (e.g. a query value of the wrong type, an invalid cursor or a missing header).
       content:

@@ -129,6 +129,9 @@ class Services:
             store=self.store,
             agent=self.agent,
             business_context=self.settings.business_context,
+            budget=self.store,
+            daily_limit=self.settings.triage_daily_limit,
+            timezone=self.settings.business_tz,
         )
 
     def get_triage(self) -> GetTriage:

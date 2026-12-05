@@ -171,6 +171,8 @@ def parse_decision(data: Any) -> TriageDecision:
 
 
 class ClaudeTriageAgent:
+    paid = True  # every run is billed: counted against TRIAGE_DAILY_LIMIT (SEC-4)
+
     def __init__(self, client: anthropic.Anthropic, model: str, effort: str, business_context: str = ""):
         self.client = client
         self.name = model

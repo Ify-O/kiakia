@@ -56,6 +56,9 @@ class FakeSender:
         return SentMessage(external_message_id=f"out-{len(self.sent)}", sent_at=datetime.now(UTC))
 
 
+TEST_TOKEN = "test-token-" + "x" * 32
+
+
 @pytest.fixture
 def sender():
     return FakeSender()
@@ -65,6 +68,12 @@ def sender():
 def client(test_db_settings, seeded, sender):
     settings = test_db_settings.model_copy(update={"db_name": TEST_DB})
     # The rule-based agent: tests must never call a paid API (ADR 0011).
-    app = create_app(settings, senders={Channel.TELEGRAM: sender}, agent=RuleBasedTriageAgent())
-    with TestClient(app, raise_server_exceptions=False) as c:
+    app = create_app(
+        settings,
+        senders={Channel.TELEGRAM: sender},
+        agent=RuleBasedTriageAgent(),
+        api_token=TEST_TOKEN,
+        allowed_hosts=("localhost", "127.0.0.1", "testserver"),
+    )
+    with TestClient(app, raise_server_exceptions=False, headers={"X-Kiakia-Token": TEST_TOKEN}) as c:
         yield c

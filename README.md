@@ -36,6 +36,13 @@ Then open http://localhost:5173. Ctrl+C stops everything.
   File → Import) or a Google Ads Customer Match file. Only customers who said YES to offers are included.
   API: `GET /v1/exports/customers?format=csv|xlsx&layout=standard|google-ads`.
 - **Presenting?** Follow [docs/DEMO.md](docs/DEMO.md).
+- **The API is locked to this computer and this app:** every `/v1` call needs a secret token
+  (made once in `.kiakia/.env`, never committed), which the web app's dev server adds for you, and
+  calls from other websites are refused. Scripts can send it as `X-Kiakia-Token`.
+- **Paid triage has a daily budget:** `TRIAGE_DAILY_LIMIT` (default 200 Claude runs a day). After
+  that, triage says so and you write replies yourself until tomorrow. The free agent has no limit.
+- **Kia's desktop alerts** only say how many customers are waiting. Tick *Names in alerts* in Kia if
+  you want names and messages on your lock screen.
 
 ## Triage agent (ADR 0011)
 

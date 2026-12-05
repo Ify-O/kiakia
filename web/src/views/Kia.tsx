@@ -30,6 +30,23 @@ type Case = {
 };
 
 const MAX = 4096;
+const PREVIEWS_KEY = "kiakia.kia.alertPreviews";
+
+function readFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeFlag(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? "1" : "0");
+  } catch {
+    /* blocked storage: the choice lasts until the window closes */
+  }
+}
 const LOCKED = "That reply may already have reached the customer, so I won't send it again. Check the chat on your phone first.";
 
 function greeting(): string {
@@ -60,6 +77,9 @@ export function Kia() {
   const [busy, setBusy] = useState<"" | "loading" | "sending" | "thinking">("");
   const [command, setCommand] = useState("");
   const [alerts, setAlerts] = useState(() => ("Notification" in window ? Notification.permission : "denied"));
+  // Desktop alerts show up on the lock screen and in screen shares, so by default they only say
+  // how many are waiting. Names and messages are an explicit choice (review SEC-11).
+  const [previews, setPreviews] = useState(() => readFlag(PREVIEWS_KEY));
   const skipped = useRef(new Set<number>());
   // Key, lock and text per customer: skipping someone and coming back (or reloading) must never
   // give a "maybe delivered" reply a new key (review ERR-2).
@@ -108,12 +128,20 @@ export function Kia() {
       );
       return;
     }
+    let fresh = 0;
     for (const c of queue) {
       if (seen.current?.has(c.id)) continue;
       seen.current?.add(c.id);
-      const text = `🔔 New message from ${c.contact.displayName}: "${previewText(c.lastMessagePreview)}"`;
-      say(text);
-      if (alerts === "granted" && document.hidden) new Notification("Kia", { body: text.slice(2), icon: "/kia.svg" });
+      fresh++;
+      const text = `New message from ${c.contact.displayName}: "${previewText(c.lastMessagePreview)}"`;
+      say(`🔔 ${text}`);
+      if (previews && alerts === "granted" && document.hidden) {
+        new Notification("Kia", { body: text, icon: "/kia.svg", tag: `kia-${c.id}` });
+      }
+    }
+    if (fresh && !previews && alerts === "granted" && document.hidden) {
+      const body = `${queue.length} ${plural(queue.length, "customer is", "customers are")} waiting for a reply.`;
+      new Notification("Kia", { body, icon: "/kia.svg", tag: "kia-waiting" }); // replaces the last one
     }
     for (const id of seen.current ?? []) if (!queue.some((c) => c.id === id)) seen.current?.delete(id);
   }, [waiting.data]);
@@ -327,6 +355,12 @@ export function Kia() {
         <div className="spacer" />
         {alerts === "default" && (
           <button className="btn" onClick={() => void Notification.requestPermission().then(setAlerts)}>🔔 Alerts</button>
+        )}
+        {alerts === "granted" && (
+          <label className="kia-toggle" title="Alerts can show on the lock screen and in screen shares">
+            <input type="checkbox" checked={previews} onChange={(e) => { setPreviews(e.target.checked); writeFlag(PREVIEWS_KEY, e.target.checked); }} />
+            Names in alerts
+          </label>
         )}
         <a className="btn" href="/" target="_blank" rel="noreferrer" title="Open the full Kiakia inbox">Inbox ↗</a>
       </header>

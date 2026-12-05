@@ -12,7 +12,7 @@ Uses psycopg 3, the current PostgreSQL driver for Python.
 
 import functools
 import json
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import psycopg
@@ -1004,6 +1004,22 @@ class PostgresStore:
         with self._conn.cursor() as cur:
             cur.execute(_NEEDING_TRIAGE, (limit,))
             return [int(r[0]) for r in cur.fetchall()]
+
+    # ---------- AgentBudget (review SEC-4) ----------
+
+    def use_run(self, agent: str, day: date, limit: int) -> bool:
+        """One atomic statement, so the API and the watcher can't both take the last run."""
+        if limit <= 0:
+            return False
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO agent_usage (day, agent, runs) VALUES (%s, %s, 1)
+                   ON CONFLICT (day, agent) DO UPDATE SET runs = agent_usage.runs + 1
+                   WHERE agent_usage.runs < %s
+                   RETURNING runs""",
+                (day, agent[:100], limit),
+            )
+            return cur.fetchone() is not None
 
     # ---------- ProposalStore (ADR 0013) ----------
 

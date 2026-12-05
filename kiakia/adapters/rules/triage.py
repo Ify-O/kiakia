@@ -112,6 +112,8 @@ _LOW = (
 
 
 class RuleBasedTriageAgent:
+    paid = False  # free and offline: no budget needed
+
     def __init__(self, name: str = "rules"):
         self.name = name  # shown in the app as "by rules" (or "demo")
 

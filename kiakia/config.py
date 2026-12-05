@@ -66,6 +66,8 @@ class Settings(BaseSettings):
         default="medium", validation_alias="TRIAGE_EFFORT"
     )
     business_context: str = Field(default="", max_length=2000, validation_alias="BUSINESS_CONTEXT")
+    # Paid triage runs per day, across the API and the watcher (review SEC-4). 0 = no paid runs.
+    triage_daily_limit: int = Field(default=200, ge=0, le=100_000, validation_alias="TRIAGE_DAILY_LIMIT")
 
     @field_validator("db_password")
     @classmethod

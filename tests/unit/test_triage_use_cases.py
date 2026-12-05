@@ -218,6 +218,7 @@ def test_triage_goes_out_of_date_when_the_customer_writes_again():
 
 class FlakyAgent:
     name = "flaky"
+    paid = False
 
     def __init__(self, fail_on=(), unavailable=False):
         self.fail_on, self.unavailable, self.calls = set(fail_on), unavailable, []
@@ -321,3 +322,36 @@ def test_default_agent_choice(env, expected, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     agent = default_agent(_settings(**env))
     assert (agent.name if agent else None) == expected
+
+
+# ---------- The daily budget for paid agents (review SEC-4) ----------
+
+
+class Budget:
+    def __init__(self):
+        self.runs = {}
+
+    def use_run(self, agent, day, limit):
+        if self.runs.get((agent, day), 0) >= limit:
+            return False
+        self.runs[(agent, day)] = self.runs.get((agent, day), 0) + 1
+        return True
+
+
+def test_paid_agents_stop_at_the_daily_budget_free_ones_never_do():
+    from kiakia.application.triage import TriageConversation
+
+    store = FakeStore()
+    paid = FlakyAgent()
+    paid.paid = True
+    budget = Budget()
+    use_case = TriageConversation(store, store, store, paid, budget=budget, daily_limit=1)
+    use_case.run(1)
+    with pytest.raises(AgentUnavailable, match="budget"):
+        use_case.run(1)
+    assert paid.calls == [1]  # the second run never reached the (paid) model
+
+    free = TriageConversation(store, store, store, FlakyAgent(), budget=budget, daily_limit=0)
+    free.run(1)
+    free.run(1)
+    assert budget.runs == {("flaky", next(iter(budget.runs))[1]): 1}

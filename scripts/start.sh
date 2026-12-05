@@ -53,6 +53,9 @@ if [[ $DEMO == 1 ]]; then
   fi
 fi
 
+say "▶ API token (.kiakia/.env, only for this computer)…"
+uv run --quiet python -m kiakia.api.guard
+
 say "▶ Database migrations…"
 uv run --quiet alembic upgrade head
 if [[ $DEMO == 1 ]]; then

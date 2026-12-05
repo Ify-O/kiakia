@@ -40,6 +40,7 @@ from kiakia.domain.models import (
 from kiakia.domain.ports import MessageSender, TriageAgent
 
 from .errors import install_error_handlers
+from .guard import ApiGuard, load_or_create_token
 from .schemas import (
     ConsentRecordIn,
     ConversationDetailOut,
@@ -100,8 +101,13 @@ def create_app(
     settings: Settings,
     senders: Mapping[Channel, MessageSender] | None = None,
     agent: TriageAgent | None = None,
+    api_token: str | None = None,
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1"),
 ) -> FastAPI:
+    """`api_token` defaults to the install's token file (.kiakia/.env, created if missing).
+    Tests pass their own token and add "testserver" to `allowed_hosts`."""
     contract = load_contract()
+    token = api_token if api_token is not None else load_or_create_token()
     # A few database connections kept open and shared by all requests (review finding M4b):
     # opening a new one per request cost ~55 ms each time. Closed when the API stops.
     pool = api_pool(settings)
@@ -116,8 +122,11 @@ def create_app(
     api = FastAPI(title="Kiakia API", version=str(contract["info"]["version"]), lifespan=lifespan)
     # The API has no logins yet and holds customer data, so only answer requests addressed to this
     # computer. That blocks "DNS rebinding", where a web page tricks your browser into calling
-    # localhost (review finding M6). "testserver" is the name used by the automated tests.
-    api.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    # localhost (review finding M6).
+    api.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
+    # A per-install token on every /v1 call, and no cross-site requests (review SEC-3, guard.py).
+    origins = frozenset(f"http://{h}:{p}" for h in allowed_hosts for p in (5173, 8000))
+    api.add_middleware(ApiGuard, token=token, allowed_origins=origins)
     # Added last = runs first, so even a refused Host (400) gets the headers.
     api.add_middleware(SecurityHeaders)
     # Build the senders ONCE, so the HTTP client and its rate limiting are shared by all

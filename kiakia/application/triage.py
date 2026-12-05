@@ -11,7 +11,7 @@ Nothing here sends a message or changes a conversation: a person does that (ADR 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 
 from kiakia.domain.drafts import MAX_LENGTH, untrusted
 from kiakia.domain.errors import AgentFailed, AgentUnavailable, InvalidInput, NotFound, NothingToTriage
@@ -25,7 +25,7 @@ from kiakia.domain.models import (
     TriageDecision,
     TriageView,
 )
-from kiakia.domain.ports import ConversationQuery, CustomerStore, TriageAgent, TriageStore
+from kiakia.domain.ports import AgentBudget, ConversationQuery, CustomerStore, TriageAgent, TriageStore
 
 log = logging.getLogger(__name__)
 
@@ -112,6 +112,9 @@ class TriageConversation:
         agent: TriageAgent | None,
         business_context: str = "",
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        budget: AgentBudget | None = None,
+        daily_limit: int = 0,
+        timezone: tzinfo = UTC,
     ):
         self.conversations = conversations
         self.customers = customers
@@ -119,6 +122,9 @@ class TriageConversation:
         self.agent = agent
         self.business_context = business_context
         self.clock = clock
+        self.budget = budget
+        self.daily_limit = daily_limit
+        self.timezone = timezone
 
     def run(self, conversation_id: int) -> Triage:
         if self.agent is None:
@@ -140,6 +146,7 @@ class TriageConversation:
             now=self.clock(),
             business_context=self.business_context,
         )
+        self._spend_one_run(self.agent)
         decision, steps = self.agent.decide(case, CustomerTools(self.conversations, self.customers, c))
         triage = Triage(
             conversation_id=c.id,
@@ -151,6 +158,18 @@ class TriageConversation:
         )
         self.store.save_triage(triage)
         return triage
+
+    def _spend_one_run(self, agent: TriageAgent) -> None:
+        """Paid agents only run within the day's budget (review SEC-4): a flood of requests, or a
+        loop, can't run up the bill. Counted before the call, so a failed run counts too."""
+        if not agent.paid or self.budget is None:
+            return
+        today = self.clock().astimezone(self.timezone).date()
+        if not self.budget.use_run(agent.name, today, self.daily_limit):
+            raise AgentUnavailable(
+                f"Today's triage budget ({self.daily_limit} paid runs, TRIAGE_DAILY_LIMIT) is used up. "
+                "It starts again tomorrow; you can still write replies yourself."
+            )
 
 
 class GetTriage:

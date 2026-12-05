@@ -5,7 +5,7 @@ implement them. That is the decoupling: swap or add an adapter and the use
 cases don't change. Each port is small (interface segregation).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from .models import (
@@ -237,6 +237,7 @@ class TriageTools(Protocol):
 
 class TriageAgent(Protocol):
     name: str  # stored with each triage, e.g. "claude-opus-5-5"
+    paid: bool  # True = every run costs money, so it counts against the daily budget (SEC-4)
 
     def decide(self, case: TriageCase, tools: TriageTools) -> tuple[TriageDecision, int]:
         """Decide priority, reason, category and a suggested reply. Returns (decision, steps).
@@ -269,4 +270,12 @@ class ProposalStore(Protocol):
 
     def discard_proposal(self, conversation_id: int) -> bool:
         """Delete it; False if there was none."""
+        ...
+
+
+class AgentBudget(Protocol):
+    """How many paid agent runs are left today, shared by every process (review SEC-4)."""
+
+    def use_run(self, agent: str, day: date, limit: int) -> bool:
+        """Count one run for (agent, day) if fewer than `limit` were counted; False = budget used up."""
         ...
