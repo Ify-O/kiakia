@@ -57,6 +57,25 @@ Details, privacy and safety: [docs/adr/0011-triage-agent.md](docs/adr/0011-triag
 - **Inbox:** *Waiting → 🧭 Most important first*. API: `GET/POST /v1/conversations/{id}/triage`,
   `GET /v1/conversations?sort=priority`. CLI: `uv run python -m kiakia.cli triage [--watch]`.
 
+## Kia: the desktop assistant
+
+<img src="web/public/kia.svg" alt="Kia" width="72" align="right" />
+
+Kia is a desktop app with her own icon. She walks you through every waiting customer, most important
+first: what they said, why it matters, and a draft reply. Edit it and press **Send** (⌘↵), or **Skip**.
+She never sends by herself, and she won't send a reply that still has a `[gap]` like `[price]`.
+Type to her: *"who's waiting"*, *"numbers"*, *"next"*, *"back"*, or a customer's name.
+She tells you (🔔) when someone new writes. Free and offline: she uses the triage agent's drafts
+(ADR 0011), not a chat AI.
+
+- **Install (macOS):** `./desktop/make-kia-app.sh`. It puts `Kia.app` in `~/Applications` and Kia on
+  your Desktop. Drag it to the Dock to pin it.
+- **Clicking Kia** opens her window (a Chrome app window, otherwise your browser) at
+  `http://localhost:5173/#kia`. If Kiakia isn't running, she first starts `./scripts/start.sh` in a
+  Terminal window. macOS asks once to let Kia control Terminal, because it doesn't let new apps open
+  files in Documents directly. Stop Kiakia with Ctrl+C in that window.
+- Code: [web/src/views/Kia.tsx](web/src/views/Kia.tsx), [desktop/make-kia-app.sh](desktop/make-kia-app.sh).
+
 ## MCP server: use Kiakia from Claude Desktop, Cursor or ChatGPT (ADR 0013)
 
 An MCP server is "an API for AI assistants": the assistant sees Kiakia's tools and calls them when

@@ -269,3 +269,29 @@
     border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
   .export-menu p { margin: 0; }
   .export-menu .btn { text-align: left; }
+
+  /* Kia, the desktop assistant (/#kia): a narrow chat window */
+  .kia { display: flex; flex-direction: column; height: 100vh; max-width: 640px; margin: 0 auto; }
+  .kia-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .kia-head img { border-radius: 12px; }
+  .kia-head div:not(.spacer) { display: flex; flex-direction: column; line-height: 1.2; }
+  .kia-head span { color: var(--muted); font-size: 13px; }
+  .kia-head a.btn { text-decoration: none; }
+  .kia-chat { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .kia-line { display: flex; gap: 8px; align-items: flex-end; max-width: 88%; }
+  .kia-line img { border-radius: 8px; flex: none; }
+  .kia-line p { margin: 0; padding: 8px 12px; border-radius: 14px; white-space: pre-line; background: var(--bubble-in); box-shadow: var(--shadow); }
+  .kia-line.bot p { border-bottom-left-radius: 4px; }
+  .kia-line.me { align-self: flex-end; }
+  .kia-line.me p { background: var(--bubble-out); border-bottom-right-radius: 4px; }
+  .kia-case { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px; box-shadow: var(--shadow); }
+  .kia-case-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .kia-case .muted, .kia-case label { color: var(--muted); font-size: 13px; }
+  .kia-msgs { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--surface-2); border-radius: 10px; }
+  .kia-msgs p { margin: 0; padding: 6px 10px; border-radius: 10px; max-width: 85%; background: var(--bubble-in); white-space: pre-line; }
+  .kia-msgs p.out { align-self: flex-end; background: var(--bubble-out); opacity: .8; }
+  .kia-why { margin: 10px 0 8px; font-size: 14px; }
+  .kia-case textarea { width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); resize: vertical; }
+  .kia-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .kia-ask { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+  .kia-ask input { flex: 1; padding: 9px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); }

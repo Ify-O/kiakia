@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Kia, the Kiakia assistant</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="1" stop-color="#0F7B5F"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g clip-path="url(#tile)">
+    <!-- sparkle -->
+    <path d="M838 392 l12 30 30 12 -30 12 -12 30 -12 -30 -30 -12 30 -12z" fill="#FDE68A"/>
+    <!-- hair puffs (behind the head) -->
+    <circle cx="345" cy="320" r="112" fill="#2B1B17"/>
+    <circle cx="679" cy="320" r="112" fill="#2B1B17"/>
+    <!-- body -->
+    <path d="M250 924 C262 790 372 728 512 728 C652 728 762 790 774 924 Z" fill="#F59E0B"/>
+    <path d="M462 728 L512 800 L562 728 Z" fill="#9A5B31"/>
+    <rect x="468" y="630" width="88" height="120" rx="30" fill="#9A5B31"/>
+    <!-- head -->
+    <ellipse cx="512" cy="500" rx="168" ry="182" fill="#B07444"/>
+    <!-- hair line -->
+    <path d="M344 486 C330 330 428 272 512 272 C596 272 694 330 680 486 C650 402 586 372 512 378 C438 372 374 402 344 486 Z" fill="#2B1B17"/>
+    <!-- eyebrows -->
+    <path d="M408 436 Q450 414 492 434" stroke="#2B1B17" stroke-width="13" fill="none" stroke-linecap="round"/>
+    <path d="M532 434 Q574 414 616 436" stroke="#2B1B17" stroke-width="13" fill="none" stroke-linecap="round"/>
+    <!-- eyes -->
+    <ellipse cx="450" cy="502" rx="38" ry="45" fill="#fff"/>
+    <ellipse cx="574" cy="502" rx="38" ry="45" fill="#fff"/>
+    <circle cx="456" cy="510" r="25" fill="#2B1B17"/>
+    <circle cx="580" cy="510" r="25" fill="#2B1B17"/>
+    <circle cx="465" cy="498" r="9" fill="#fff"/>
+    <circle cx="589" cy="498" r="9" fill="#fff"/>
+    <!-- cheeks, nose, smile -->
+    <ellipse cx="414" cy="578" rx="30" ry="17" fill="#F472B6" opacity=".5"/>
+    <ellipse cx="610" cy="578" rx="30" ry="17" fill="#F472B6" opacity=".5"/>
+    <path d="M502 552 Q512 566 522 552" stroke="#7A4524" stroke-width="9" fill="none" stroke-linecap="round"/>
+    <path d="M458 600 Q512 662 566 600 Z" fill="#7A2E22"/>
+    <path d="M472 604 Q512 618 552 604 Q548 612 540 616 Q512 624 484 616 Q476 612 472 604 Z" fill="#fff"/>
+    <!-- headset -->
+    <path d="M336 500 C326 250 698 250 688 500" stroke="#111827" stroke-width="24" fill="none" stroke-linecap="round"/>
+    <rect x="312" y="462" width="50" height="100" rx="22" fill="#111827"/>
+    <rect x="662" y="462" width="50" height="100" rx="22" fill="#111827"/>
+    <path d="M340 560 Q356 650 452 650" stroke="#111827" stroke-width="11" fill="none" stroke-linecap="round"/>
+    <circle cx="458" cy="650" r="16" fill="#F59E0B"/>
+    <!-- gold hoop earrings (accessories!) -->
+    <circle cx="690" cy="600" r="26" stroke="#FBBF24" stroke-width="10" fill="none"/>
+  </g>
+</svg>
