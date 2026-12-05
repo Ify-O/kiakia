@@ -34,6 +34,9 @@ from .models import (
     SentMessage,
     StoredMessage,
     Table,
+    Triage,
+    TriageCase,
+    TriageDecision,
     WaitingCustomer,
 )
 
@@ -95,9 +98,10 @@ class ConversationQuery(Protocol):
     """Read side for browsing conversations (used by the API)."""
 
     def list_conversations(
-        self, filters: ConversationFilter, limit: int, after: Keyset | None
+        self, filters: ConversationFilter, limit: int, after: Keyset | None, after_rank: int | None = None
     ) -> list[ConversationSummary]:
-        """Up to `limit` conversations in `filters.sort` order, strictly after `after`."""
+        """Up to `limit` conversations in `filters.sort` order, strictly after `after`.
+        For sort=priority, `after_rank` is the priority rank of the item `after` points to."""
         ...
 
     def get_conversation(self, conversation_id: int) -> ConversationDetail | None: ...
@@ -204,4 +208,43 @@ class SpreadsheetWriter(Protocol):
 class OptOutRecorder(Protocol):
     def withdraw_marketing(self, message: Message) -> bool:
         """The customer who sent `message` (e.g. "STOP") opts out of offers. True if recorded."""
+        ...
+
+
+# ---------- Triage agent (ADR 0011) ----------
+
+
+class TriageTools(Protocol):
+    """The ONLY things the agent can do: read, about ONE customer. Nothing here sends or changes data."""
+
+    def read_messages(self, conversation_id: int, limit: int) -> str:
+        """Messages of one of this customer's conversations, oldest first, as plain text.
+        Raises InvalidInput for a conversation that isn't this customer's."""
+        ...
+
+    def customer_profile(self) -> str:
+        """Channels, counts and conversations of this customer, as plain text (no contact details)."""
+        ...
+
+
+class TriageAgent(Protocol):
+    name: str  # stored with each triage, e.g. "claude-opus-5-5"
+
+    def decide(self, case: TriageCase, tools: TriageTools) -> tuple[TriageDecision, int]:
+        """Decide priority, reason, category and a suggested reply. Returns (decision, steps).
+        Raises AgentUnavailable (can't reach the model) or AgentFailed (no valid decision)."""
+        ...
+
+
+class TriageStore(Protocol):
+    def latest_customer_message_id(self, conversation_id: int) -> int | None: ...
+
+    def save_triage(self, triage: Triage) -> None:
+        """Store it, replacing the conversation's earlier triage."""
+        ...
+
+    def get_triage(self, conversation_id: int) -> Triage | None: ...
+
+    def conversations_needing_triage(self, limit: int) -> list[int]:
+        """Waiting conversations without an up-to-date triage, longest waiting first."""
         ...

@@ -8,6 +8,8 @@ for ready-made use cases, so the future web API can reuse the same wiring.
     python -m kiakia.cli watch               # keep importing live (Ctrl+C to stop)
     python -m kiakia.cli watch --channel email   # the same for the email inbox (docs/adr/0010)
     python -m kiakia.cli waiting             # customers still waiting for a reply
+    python -m kiakia.cli triage              # triage agent: prioritise waiting chats + draft replies
+    python -m kiakia.cli triage --watch      # keep doing it as new messages arrive (docs/adr/0011)
     python -m kiakia.cli stats               # what's in the database
 """
 
@@ -19,12 +21,13 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
 from kiakia.application.import_messages import ImportMessages
+from kiakia.application.triage import TriageWaiting
 from kiakia.application.watch import WatchMessages
 from kiakia.bootstrap import app
 from kiakia.config import ConfigError, Settings, load_settings
 from kiakia.demo_seed import seed
-from kiakia.domain.errors import KiakiaError
-from kiakia.domain.models import Channel
+from kiakia.domain.errors import AgentUnavailable, KiakiaError, StorageUnavailable
+from kiakia.domain.models import Channel, Priority, Triage
 
 IMPORT_CHANNELS = (Channel.TELEGRAM.value, Channel.EMAIL.value)
 _NAMES = {Channel.TELEGRAM: "Telegram", Channel.EMAIL: "the email inbox"}
@@ -115,6 +118,59 @@ def cmd_waiting(args: argparse.Namespace) -> None:
         )
 
 
+_PRIORITY_ICON = {Priority.URGENT: "🔴", Priority.HIGH: "🟠", Priority.NORMAL: "🔵", Priority.LOW: "⚪"}
+
+
+def _print_triage(t: Triage) -> None:
+    d = t.decision
+    print(
+        f"  {_PRIORITY_ICON[d.priority]} #{t.conversation_id:<5} {d.priority.value:7} {d.reason}", flush=True
+    )
+
+
+def cmd_triage(args: argparse.Namespace) -> None:
+    """The triage agent: priority + a suggested reply for waiting chats. It never sends anything."""
+    settings = load_settings(require_telegram=False)
+    if not args.watch:
+        with app(settings) as services:
+            stats = services.triage_waiting().run(limit=args.limit, on_triaged=_print_triage)
+        print(
+            f"Triaged {stats.triaged} conversation(s), {stats.failed} failed. "
+            "The suggested replies wait for you in the inbox."
+        )
+        return
+    print(
+        f"🧭 Triage agent watching for waiting customers every {args.every} s (Ctrl+C to stop)…", flush=True
+    )
+    delay = float(args.every)
+    with ExitStack() as connection:
+
+        def fresh_pass() -> TriageWaiting:
+            connection.close()  # a dead database connection is replaced, not reused
+            return connection.enter_context(app(settings)).triage_waiting()
+
+        try:
+            triage = fresh_pass()
+            while True:
+                try:
+                    triage.run(limit=args.limit, on_triaged=_print_triage)
+                    delay = float(args.every)
+                except AgentUnavailable as exc:
+                    delay = min(300.0, delay * 2)  # e.g. no API key or rate limited: back off
+                    print(f"⚠ {exc} Retrying in {delay:.0f} s.", file=sys.stderr, flush=True)
+                except StorageUnavailable as exc:
+                    delay = min(60.0, delay * 2)
+                    print(
+                        f"⚠ Database problem ({exc}); retrying in {delay:.0f} s.", file=sys.stderr, flush=True
+                    )
+                    time.sleep(delay)
+                    triage = fresh_pass()
+                    continue
+                time.sleep(delay)
+        except KeyboardInterrupt:
+            print("\nStopped the triage agent.")
+
+
 def cmd_stats(args: argparse.Namespace) -> None:
     with app(load_settings(require_telegram=False)) as services:
         st = services.get_inbox_stats().run()
@@ -135,6 +191,11 @@ def main(argv: list[str] | None = None) -> int:
     p_watch.add_argument("--channel", choices=IMPORT_CHANNELS, default="telegram")
     p_watch.set_defaults(func=cmd_watch)
     sub.add_parser("waiting", help="customers still waiting for a reply").set_defaults(func=cmd_waiting)
+    p_triage = sub.add_parser("triage", help="triage agent: prioritise waiting chats and draft replies")
+    p_triage.add_argument("--watch", action="store_true", help="keep running as new messages arrive")
+    p_triage.add_argument("--every", type=int, default=15, choices=range(5, 3601), metavar="SECONDS")
+    p_triage.add_argument("--limit", type=int, default=20, help="at most N conversations per pass")
+    p_triage.set_defaults(func=cmd_triage)
     sub.add_parser("seed-demo", help="demo mode only: reset + fill the demo database").set_defaults(
         func=cmd_seed_demo
     )

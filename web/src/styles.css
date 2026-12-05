@@ -125,6 +125,20 @@
   .when.g { color: var(--green-text); } .when.a { color: var(--amber-text); } .when.r { color: var(--red); font-weight: 600; } .when.done { color: var(--muted); }
   .side { text-align: right; font-size: 12px; color: var(--muted); }
   .badge { display: inline-block; background: var(--red); color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; }
+  /* Triage agent (ADR 0011) */
+  .prio { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 6px; padding: 0 6px; border: 1px solid var(--line); }
+  .prio.urgent { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) 10%, var(--surface)); }
+  .prio.high { color: var(--amber-text); border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); }
+  .prio.normal { color: var(--muted); }
+  .prio.low { color: var(--muted); opacity: .8; }
+  .triage { margin: 0 14px 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+  .triage.collapsed { padding: 4px 12px; }
+  .triage-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .triage-head .reason { color: var(--muted); flex: 1 1 200px; }
+  .triage .suggested { white-space: pre-wrap; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); max-height: 160px; overflow-y: auto; }
+  .triage-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .triage-actions .hint { margin-left: auto; }
+  .linkish { border: 0; background: none; color: var(--muted); padding: 0; text-decoration: underline; cursor: pointer; }
   .catTag { display: inline-block; font-size: 11px; border-radius: 6px; padding: 0 6px; background: var(--surface-2); border: 1px solid var(--line); margin-top: 3px; }
   .skel { height: 58px; margin: 8px 12px; border-radius: 10px;
     background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%); background-size: 400% 100%; animation: shimmer 1.4s infinite; }

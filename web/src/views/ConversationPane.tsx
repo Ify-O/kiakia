@@ -2,6 +2,7 @@ import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, ApiProblem, unwrap, type Category, type Message } from "../api/client";
 import { celebrate, Empty, InlineError, Skeletons, timeLine, useToast } from "../components/common";
 import { ConsentBanner } from "../components/ConsentBanner";
+import { TriageCard } from "../components/TriageCard";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { when } from "../lib/format";
 import { CATEGORY_LABEL, KIND_LABEL, PLATFORMS, PlatformIcon, PlatformPill } from "../lib/platforms";
@@ -259,6 +260,7 @@ export function ConversationPane({
           )}
         </div>
       )}
+      {c.status === "waiting" && <TriageCard conversationId={id} onUse={updateText} />}
       <form className="composer" onSubmit={(e) => void send(e)} noValidate>
         <label htmlFor="reply" className="hint">
           Reply via {PLATFORMS[c.channel].label} (Enter sends · Shift+Enter = new line)

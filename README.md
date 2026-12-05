@@ -37,6 +37,26 @@ Then open http://localhost:5173. Ctrl+C stops everything.
   API: `GET /v1/exports/customers?format=csv|xlsx&layout=standard|google-ads`.
 - **Presenting?** Follow [docs/DEMO.md](docs/DEMO.md).
 
+## Triage agent (ADR 0011)
+
+An AI agent that looks at every customer who is waiting, decides how urgent it is
+(🔴 urgent, 🟠 high, 🔵 normal, ⚪ low), says why, and drafts a reply. **It never sends anything:**
+*Use this reply* copies the draft into the reply box, you edit it and press Send.
+Details, privacy and safety: [docs/adr/0011-triage-agent.md](docs/adr/0011-triage-agent.md).
+
+- **How it's an agent:** Claude gets read-only tools (`read_messages`, `get_customer_profile`, limited to
+  that one customer) and decides what to read before calling `submit_triage`
+  ([kiakia/adapters/anthropic/triage_agent.py](kiakia/adapters/anthropic/triage_agent.py)).
+  `kiakia triage --watch` keeps running and triages new waiting chats every 15 s.
+- **Free by default:** without a key, a rule-based agent does the triage
+  ([kiakia/adapters/rules/triage.py](kiakia/adapters/rules/triage.py)): no cost, nothing leaves your
+  laptop, tuned for wholesale messages (quotes, bulk quantities, MOQ, missing or tarnished items).
+  It's less clever: replies are templates with `[gaps]`. Demo mode always uses it.
+- **Claude (optional, paid):** put `ANTHROPIC_API_KEY=…` in `.env` (and `BUSINESS_CONTEXT="what you sell…"`).
+  `TRIAGE_AGENT=auto|claude|rules|off` overrides the choice. `./scripts/start.sh` starts the agent either way.
+- **Inbox:** *Waiting → 🧭 Most important first*. API: `GET/POST /v1/conversations/{id}/triage`,
+  `GET /v1/conversations?sort=priority`. CLI: `uv run python -m kiakia.cli triage [--watch]`.
+
 ## Email channel (ADR 0010)
 
 Customers can also write to the business by email; replies from the inbox go out by email.

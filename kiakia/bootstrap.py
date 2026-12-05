@@ -14,15 +14,18 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+import anthropic
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from kiakia.adapters.anthropic.triage_agent import ClaudeTriageAgent
 from kiakia.adapters.demo.sender import DemoSender
 from kiakia.adapters.email.mailbox import ImapMailbox
 from kiakia.adapters.email.sender import EmailSender
 from kiakia.adapters.email.source import EmailSource
 from kiakia.adapters.postgres.pool import borrow, open_pool
 from kiakia.adapters.postgres.repository import PostgresStore, connect
+from kiakia.adapters.rules.triage import RuleBasedTriageAgent
 from kiakia.adapters.spreadsheet.writers import CsvWriter, XlsxWriter
 from kiakia.adapters.telegram.client import TelegramClient
 from kiakia.adapters.telegram.sender import TelegramSender
@@ -39,10 +42,11 @@ from kiakia.application.import_messages import ImportMessages
 from kiakia.application.privacy import ExportCustomers, ForgetCustomer
 from kiakia.application.replies import SendReply
 from kiakia.application.stats import GetInboxStats
+from kiakia.application.triage import GetTriage, TriageConversation, TriageWaiting
 from kiakia.application.waiting import ListWaitingCustomers
 from kiakia.config import ConfigError, Settings
 from kiakia.domain.models import Channel, ExportFormat
-from kiakia.domain.ports import MessageSender, MessageSource, SpreadsheetWriter
+from kiakia.domain.ports import MessageSender, MessageSource, SpreadsheetWriter, TriageAgent
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,7 @@ class Services:
     store: PostgresStore
     settings: Settings
     senders: Mapping[Channel, MessageSender] = field(default_factory=dict)
+    agent: TriageAgent | None = None  # None = triage is off (ADR 0011)
 
     def import_messages(self, wait_seconds: int = 0, channel: Channel = Channel.TELEGRAM) -> ImportMessages:
         if self.settings.demo_mode:
@@ -107,6 +112,21 @@ class Services:
     def export_customers(self) -> ExportCustomers:
         return ExportCustomers(customers=self.store, log=self.store, writers=SPREADSHEET_WRITERS)
 
+    def triage_conversation(self) -> TriageConversation:
+        return TriageConversation(
+            conversations=self.store,
+            customers=self.store,
+            store=self.store,
+            agent=self.agent,
+            business_context=self.settings.business_context,
+        )
+
+    def get_triage(self) -> GetTriage:
+        return GetTriage(self.store, self.store)
+
+    def triage_waiting(self) -> TriageWaiting:
+        return TriageWaiting(self.store, self.triage_conversation())
+
     def check_health(self) -> None:
         """Raises StorageUnavailable if the database can't be reached."""
         self.store.ping()
@@ -158,9 +178,32 @@ def default_senders(settings: Settings) -> dict[Channel, MessageSender]:
     return senders
 
 
+def default_agent(settings: Settings) -> TriageAgent | None:
+    """The triage agent (ADR 0011), chosen by TRIAGE_AGENT:
+    - demo mode: always the free rule-based agent (offline, ADR 0008)
+    - auto (default): Claude if ANTHROPIC_API_KEY is set, otherwise the free rule-based agent
+    - claude / rules: that one; off: none (triage returns 503)
+    Building the Claude client makes no network call; a missing key shows up as a clear 503 later."""
+    if settings.demo_mode:
+        return RuleBasedTriageAgent(name="demo")
+    key = settings.anthropic_api_key.get_secret_value()
+    choice = settings.triage_agent
+    if choice == "off":
+        return None
+    if choice == "rules" or (choice == "auto" and not key):
+        return RuleBasedTriageAgent()
+    client = anthropic.Anthropic(api_key=key or None, timeout=60.0, max_retries=2)
+    return ClaudeTriageAgent(client, settings.triage_model, settings.triage_effort, settings.business_context)
+
+
 @contextmanager
-def app(settings: Settings, senders: Mapping[Channel, MessageSender] | None = None) -> Iterator[Services]:
-    """`senders` can be replaced (e.g. by fakes in tests, so tests never message real customers)."""
+def app(
+    settings: Settings,
+    senders: Mapping[Channel, MessageSender] | None = None,
+    agent: TriageAgent | None = None,
+) -> Iterator[Services]:
+    """`senders` and `agent` can be replaced (e.g. by fakes in tests, so tests never message real
+    customers or call a paid API)."""
     conn = connect(
         settings.db_host,
         settings.db_port,
@@ -173,6 +216,7 @@ def app(settings: Settings, senders: Mapping[Channel, MessageSender] | None = No
             store=PostgresStore(conn),
             settings=settings,
             senders=default_senders(settings) if senders is None else senders,
+            agent=default_agent(settings) if agent is None else agent,
         )
     finally:
         conn.close()  # W10: never leak a connection
@@ -191,8 +235,11 @@ def api_pool(settings: Settings) -> ConnectionPool[psycopg.Connection]:
 
 @contextmanager
 def pooled_app(
-    pool: ConnectionPool[psycopg.Connection], settings: Settings, senders: Mapping[Channel, MessageSender]
+    pool: ConnectionPool[psycopg.Connection],
+    settings: Settings,
+    senders: Mapping[Channel, MessageSender],
+    agent: TriageAgent | None = None,
 ) -> Iterator[Services]:
     """Like `app`, but with a connection borrowed from `pool` and given back afterwards."""
     with borrow(pool) as conn:
-        yield Services(store=PostgresStore(conn), settings=settings, senders=senders)
+        yield Services(store=PostgresStore(conn), settings=settings, senders=senders, agent=agent)

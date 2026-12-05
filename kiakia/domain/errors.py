@@ -70,3 +70,15 @@ class InvalidQuery(KiakiaError):
         super().__init__(f"{field}: {message}")
         self.field = field
         self.message = message
+
+
+class AgentUnavailable(KiakiaError):
+    """The triage agent isn't set up, or the model's API can't be reached right now (-> 503)."""
+
+
+class NothingToTriage(KiakiaError):
+    """Nobody is waiting in this conversation, so there is nothing to triage (-> 409)."""
+
+
+class AgentFailed(KiakiaError):
+    """The triage agent ran but couldn't produce a valid decision (-> 502). Trying again may work."""

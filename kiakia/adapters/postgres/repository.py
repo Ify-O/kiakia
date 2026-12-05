@@ -1,7 +1,7 @@
 """PostgreSQL adapter: the ONLY place in Kiakia that reads or writes the database.
 
 Implements the MessageRepository, RejectStore, CursorStore, ImportRunLog, StatsQuery,
-ConversationQuery, HealthCheck, ReplyStore and IdempotencyStore ports.
+ConversationQuery, HealthCheck, ReplyStore, IdempotencyStore and TriageStore ports.
 Uses psycopg 3, the current PostgreSQL driver for Python.
 
 - All SQL is parameterised (%s placeholders), never built from strings.
@@ -52,9 +52,12 @@ from kiakia.domain.models import (
     Message,
     MessageKind,
     Period,
+    Priority,
     Reject,
     RunStatus,
     StoredMessage,
+    Triage,
+    TriageDecision,
     WaitingCustomer,
 )
 from kiakia.domain.ports import Keyset
@@ -133,7 +136,8 @@ WITH conv0 AS (
            cv.last_outbound_at,
            unanswered.waiting_since,
            unanswered.unanswered_count,
-           latest.preview
+           latest.preview,
+           tr.priority AS triage_priority
     FROM conversations cv
     JOIN contacts ct ON ct.id = cv.contact_id
     LEFT JOIN LATERAL (
@@ -148,17 +152,23 @@ WITH conv0 AS (
           AND m.sent_at > coalesce(GREATEST(cv.last_outbound_at, cv.resolved_at), '-infinity')
     ) unanswered ON true
     LEFT JOIN LATERAL (
-        SELECT left(coalesce(m.body, '[' || m.kind || ']'), 120) AS preview
+        SELECT m.id AS latest_in_id, left(coalesce(m.body, '[' || m.kind || ']'), 120) AS preview
         FROM messages m
         WHERE m.conversation_id = cv.id AND m.direction = 'in'
         ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
     ) latest ON true
+    -- Only an up-to-date triage counts: one based on the newest customer message (ADR 0011).
+    LEFT JOIN triage_results tr
+        ON tr.conversation_id = cv.id AND tr.based_on_message_id = latest.latest_in_id
 ),
 conv AS (
     SELECT *,
            unanswered_count > 0 AS waiting,
            unanswered_count = 0 AND resolved_at IS NOT NULL
-               AND (last_outbound_at IS NULL OR resolved_at >= last_outbound_at) AS resolved
+               AND (last_outbound_at IS NULL OR resolved_at >= last_outbound_at) AS resolved,
+           CASE WHEN unanswered_count > 0 THEN triage_priority END AS priority,
+           CASE triage_priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2
+                                WHEN 'low' THEN 3 ELSE 4 END AS priority_rank
     FROM conv0
 )
 """
@@ -166,7 +176,7 @@ conv AS (
 _CONVERSATION_COLUMNS = """
 SELECT id, channel, external_chat_id, contact_id, display_name, username, waiting, resolved,
        waiting_since, last_message_at, last_outbound_at, preview, unanswered_count, category,
-       resolved_at, details_consent, marketing_consent, created_at
+       resolved_at, details_consent, marketing_consent, priority, created_at
 FROM conv
 """
 
@@ -177,6 +187,29 @@ _WAITING_LIST = (
     "WHERE waiting ORDER BY waiting_since ASC, id ASC"
 )
 _WAITING_SQL = _CONVERSATIONS_CTE + _WAITING_LIST
+# Waiting, and no up-to-date triage yet, longest waiting first (ADR 0011).
+_NEEDING_TRIAGE_LIST = (
+    "SELECT id FROM conv WHERE waiting AND triage_priority IS NULL "
+    "ORDER BY waiting_since ASC, id ASC LIMIT %s"
+)
+_NEEDING_TRIAGE = _CONVERSATIONS_CTE + _NEEDING_TRIAGE_LIST
+_LATEST_CUSTOMER_MESSAGE = (
+    "SELECT id FROM messages WHERE conversation_id = %s AND direction = 'in' "
+    "ORDER BY sent_at DESC, id DESC LIMIT 1"
+)
+_UPSERT_TRIAGE = """
+INSERT INTO triage_results (conversation_id, based_on_message_id, priority, reason, category,
+                            suggested_reply, agent, steps, created_at)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (conversation_id) DO UPDATE SET
+    based_on_message_id = EXCLUDED.based_on_message_id, priority = EXCLUDED.priority,
+    reason = EXCLUDED.reason, category = EXCLUDED.category, suggested_reply = EXCLUDED.suggested_reply,
+    agent = EXCLUDED.agent, steps = EXCLUDED.steps, created_at = EXCLUDED.created_at
+"""
+_TRIAGE_BY_CONVERSATION = (
+    "SELECT conversation_id, based_on_message_id, priority, reason, category, suggested_reply, agent, "
+    "steps, created_at FROM triage_results WHERE conversation_id = %s"
+)
 
 _STORED_MESSAGE_COLUMNS = sql.SQL(
     "id, conversation_id, direction, kind, body, media_ref IS NOT NULL, sent_at, channel"
@@ -374,6 +407,7 @@ def _summary(row: tuple[Any, ...]) -> ConversationSummary:
         resolved_at,
         details_consent,
         marketing_consent,
+        priority,
         _created,
     ) = row
     if waiting:
@@ -399,6 +433,7 @@ def _summary(row: tuple[Any, ...]) -> ConversationSummary:
         resolved_at=resolved_at,
         contact_details_consent=ConsentStatus(details_consent),
         contact_marketing_consent=ConsentStatus(marketing_consent),
+        priority=Priority(priority) if priority else None,
     )
 
 
@@ -522,12 +557,13 @@ class PostgresStore:
     # ---------- ConversationQuery ----------
 
     def list_conversations(
-        self, filters: ConversationFilter, limit: int, after: Keyset | None
+        self, filters: ConversationFilter, limit: int, after: Keyset | None, after_rank: int | None = None
     ) -> list[ConversationSummary]:
         conditions: list[sql.Composable] = []
         params: list[Any] = []
         longest = filters.sort is ConversationSort.LONGEST_WAITING
-        if filters.status is ConversationStatus.WAITING or longest:
+        by_priority = filters.sort is ConversationSort.PRIORITY
+        if filters.status is ConversationStatus.WAITING or longest or by_priority:
             conditions.append(sql.SQL("waiting"))
         elif filters.status is ConversationStatus.ANSWERED:
             conditions.append(sql.SQL("NOT waiting AND NOT resolved"))
@@ -552,12 +588,18 @@ class PostgresStore:
             pattern = _like_pattern(filters.search)
             params += [pattern, pattern]
         if after is not None:
-            if longest:
+            if by_priority:
+                conditions.append(sql.SQL("(priority_rank, waiting_since, id) > (%s, %s, %s)"))
+                params.append(after_rank)
+            elif longest:
                 conditions.append(sql.SQL("(waiting_since, id) > (%s, %s)"))
             else:
                 conditions.append(sql.SQL("(last_message_at, id) < (%s, %s)"))
             params += [after[0], after[1]]
-        order = sql.SQL("waiting_since ASC, id ASC" if longest else "last_message_at DESC, id DESC")
+        if by_priority:
+            order = sql.SQL("priority_rank ASC, waiting_since ASC, id ASC")
+        else:
+            order = sql.SQL("waiting_since ASC, id ASC" if longest else "last_message_at DESC, id DESC")
         where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
         query = sql.Composed(
             [
@@ -904,6 +946,53 @@ class PostgresStore:
                 "DELETE FROM idempotency_keys WHERE scope = %s AND key = %s AND status = 'in_progress'",
                 (scope, key),
             )
+
+    # ---------- TriageStore (ADR 0011) ----------
+
+    def latest_customer_message_id(self, conversation_id: int) -> int | None:
+        with self._conn.cursor() as cur:
+            cur.execute(_LATEST_CUSTOMER_MESSAGE, (conversation_id,))
+            row = cur.fetchone()
+        return int(row[0]) if row else None
+
+    def save_triage(self, triage: Triage) -> None:
+        d = triage.decision
+        with self._conn.cursor() as cur:
+            cur.execute(
+                _UPSERT_TRIAGE,
+                (
+                    triage.conversation_id,
+                    triage.based_on_message_id,
+                    d.priority.value,
+                    _text(d.reason),
+                    d.category.value,
+                    _text(d.suggested_reply),
+                    triage.agent,
+                    triage.steps,
+                    triage.created_at,
+                ),
+            )
+
+    def get_triage(self, conversation_id: int) -> Triage | None:
+        with self._conn.cursor() as cur:
+            cur.execute(_TRIAGE_BY_CONVERSATION, (conversation_id,))
+            row = cur.fetchone()
+        if row is None:
+            return None
+        cid, based_on, priority, reason, category, reply, agent, steps, created = row
+        return Triage(
+            conversation_id=cid,
+            based_on_message_id=based_on,
+            decision=TriageDecision(Priority(priority), reason, Category(category), reply),
+            agent=agent,
+            steps=steps,
+            created_at=created,
+        )
+
+    def conversations_needing_triage(self, limit: int) -> list[int]:
+        with self._conn.cursor() as cur:
+            cur.execute(_NEEDING_TRIAGE, (limit,))
+            return [int(r[0]) for r in cur.fetchall()]
 
     # ---------- Demo mode (ADR 0008) ----------
 

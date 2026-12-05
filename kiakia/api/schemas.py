@@ -27,7 +27,9 @@ from kiakia.domain.models import (
     InboxStats,
     MessageKind,
     Page,
+    Priority,
     StoredMessage,
+    TriageView,
 )
 
 
@@ -63,6 +65,7 @@ class ConversationSummaryOut(ApiModel):
     unanswered_count: int
     category: Category | None
     resolved_at: datetime | None
+    priority: Priority | None
 
     @classmethod
     def from_domain(cls, c: ConversationSummary) -> "ConversationSummaryOut":
@@ -84,6 +87,32 @@ class ConversationSummaryOut(ApiModel):
             unanswered_count=c.unanswered_count,
             category=c.category,
             resolved_at=_utc_or_none(c.resolved_at),
+            priority=c.priority,
+        )
+
+
+class TriageOut(ApiModel):
+    conversation_id: int
+    priority: Priority
+    reason: str
+    category: Category
+    suggested_reply: str
+    up_to_date: bool
+    agent: str
+    created_at: datetime
+
+    @classmethod
+    def from_view(cls, v: TriageView) -> "TriageOut":
+        t, d = v.triage, v.triage.decision
+        return cls(
+            conversation_id=t.conversation_id,
+            priority=d.priority,
+            reason=d.reason,
+            category=d.category,
+            suggested_reply=d.suggested_reply,
+            up_to_date=v.up_to_date,
+            agent=t.agent,
+            created_at=_utc(t.created_at),
         )
 
 

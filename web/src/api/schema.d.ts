@@ -105,6 +105,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversationId}/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the latest triage of a conversation
+         * @description The agent's latest priority, reason and suggested reply (docs/adr/0011). `upToDate` is
+         *     `false` when the customer has written again since, or the conversation is no longer waiting.
+         */
+        get: operations["getTriage"];
+        put?: never;
+        /**
+         * Ask the agent to triage this conversation now
+         * @description Runs the triage agent on a **waiting** conversation and stores the result, replacing any
+         *     earlier triage. Nothing is sent to the customer: the suggested reply is only a suggestion.
+         *     Takes a few seconds. 409 (`not-waiting`) if nobody is waiting; 502 if the agent couldn't finish;
+         *     503 if the agent isn't set up or Anthropic's API is unavailable.
+         */
+        post: operations["runTriage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/messages": {
         parameters: {
             query?: never;
@@ -295,6 +326,34 @@ export interface components {
          * @enum {string}
          */
         Category: "enquiry" | "order" | "complaint" | "other";
+        /**
+         * @description How soon this customer should get a reply, decided by the triage agent (docs/adr/0011).
+         * @enum {string}
+         */
+        Priority: "urgent" | "high" | "normal" | "low";
+        /** @description The triage agent's suggestion for one conversation. Never sent automatically. */
+        Triage: {
+            /** Format: int64 */
+            conversationId: number;
+            priority: components["schemas"]["Priority"];
+            /**
+             * @description One line on why this priority, to show next to it.
+             * @example Paid 3 days ago and the order hasn't arrived; the customer sounds upset.
+             */
+            reason: string;
+            category: components["schemas"]["Category"];
+            /**
+             * @description A draft for a person to check, edit and send. May contain gaps like `[price]` to fill in.
+             * @example Hi Ada, I'm so sorry your bag hasn't arrived yet. Let me check with the rider and get back to you within the hour.
+             */
+            suggestedReply: string;
+            /** @description `false` when the customer wrote again since, or the conversation is no longer waiting. */
+            upToDate: boolean;
+            /** @description What made the decision, e.g. `claude-opus-5-5` or `demo`. */
+            agent: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
         Contact: {
             /** Format: int64 */
             id: number;
@@ -350,6 +409,8 @@ export interface components {
              * @description When it was marked resolved, or `null`. Stays set if the customer writes again (then `status` is `waiting`).
              */
             resolvedAt: string | null;
+            /** @description The triage agent's priority (docs/adr/0011). `null` unless the conversation is waiting and has an up-to-date triage. */
+            priority: components["schemas"]["Priority"] | null;
         };
         /** @description A conversation as shown in lists. */
         ConversationSummary: components["schemas"]["ConversationFields"];
@@ -639,7 +700,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, or (`concurrent-change`) someone else changed the same record since you read it. */
+        /** @description Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, (`concurrent-change`) someone else changed the same record since you read it, or (`not-waiting`) there is nothing to triage. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -682,7 +743,8 @@ export interface components {
             };
         };
         /**
-         * @description The channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
+         * @description For triage: the agent couldn't finish (`agent-error`; try again).
+         *     For replies: the channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
          *     couldn't confirm delivery (`delivery-unknown`; it may have arrived, so check the chat before
          *     sending again with a NEW Idempotency-Key; retrying the same key returns 409 until it expires).
          */
@@ -777,8 +839,8 @@ export interface operations {
                 channel?: components["schemas"]["Channel"];
                 /** @description Case-insensitive search in the customer's name or username. */
                 q?: string;
-                /** @description `recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only). */
-                sort?: "recent" | "longestWaiting";
+                /** @description `recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only). `priority` = most important first (waiting only): urgent, high, normal, low, not triaged yet; longest waiting first within each (docs/adr/0011). */
+                sort?: "recent" | "longestWaiting" | "priority";
                 /** @description How many items to return (1–100). */
                 limit?: components["parameters"]["Limit"];
                 /** @description Opaque value from `page.nextCursor` of the previous page. Don't build or change it. Any value the server didn't issue for this list (and sort order) returns 400. */
@@ -945,6 +1007,62 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["BadGateway"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getTriage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest triage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Triage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    runTriage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new triage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Triage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["BadGateway"];
             503: components["responses"]["ServiceUnavailable"];

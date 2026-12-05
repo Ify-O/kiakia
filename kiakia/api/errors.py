@@ -17,6 +17,8 @@ from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kiakia.domain.errors import (
+    AgentFailed,
+    AgentUnavailable,
     ConcurrentChange,
     DeliveryUnknown,
     IdempotencyConflict,
@@ -24,6 +26,7 @@ from kiakia.domain.errors import (
     InvalidInput,
     InvalidQuery,
     NotFound,
+    NothingToTriage,
     RateLimited,
     SourceRejectedRequest,
     SourceUnavailable,
@@ -150,6 +153,19 @@ def install_error_handlers(app: FastAPI) -> None:
             "We could not confirm the message was delivered",
             f"{exc} Check the chat before sending again.",
         )
+
+    @app.exception_handler(AgentFailed)
+    async def on_agent_failed(request: Request, exc: AgentFailed) -> JSONResponse:
+        log.warning("Triage agent failed: %s", exc)
+        return problem(request, 502, "agent-error", "The triage agent couldn't finish", f"{exc} Try again.")
+
+    @app.exception_handler(NothingToTriage)
+    async def on_nothing_to_triage(request: Request, exc: NothingToTriage) -> JSONResponse:
+        return problem(request, 409, "not-waiting", "Nobody is waiting in this conversation", str(exc))
+
+    @app.exception_handler(AgentUnavailable)
+    async def on_agent_unavailable(request: Request, exc: AgentUnavailable) -> JSONResponse:
+        return problem(request, 503, "agent-unavailable", "The triage agent is unavailable", str(exc))
 
     @app.exception_handler(NotFound)
     async def on_not_found(request: Request, exc: NotFound) -> JSONResponse:

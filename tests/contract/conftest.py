@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kiakia.adapters.postgres.repository import PostgresStore
+from kiakia.adapters.rules.triage import RuleBasedTriageAgent
 from kiakia.api.app import create_app
 from kiakia.domain.models import Channel, Direction, Message, MessageKind, Sender, SentMessage
 from tests.conftest import TEST_DB
@@ -63,6 +64,7 @@ def sender():
 @pytest.fixture
 def client(test_db_settings, seeded, sender):
     settings = test_db_settings.model_copy(update={"db_name": TEST_DB})
-    app = create_app(settings, senders={Channel.TELEGRAM: sender})
+    # The rule-based agent: tests must never call a paid API (ADR 0011).
+    app = create_app(settings, senders={Channel.TELEGRAM: sender}, agent=RuleBasedTriageAgent())
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c

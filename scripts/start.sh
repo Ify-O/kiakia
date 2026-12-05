@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start everything Kiakia needs with ONE command.
 #
-#   ./scripts/start.sh          real mode: database + API + live Telegram watcher + web app
+#   ./scripts/start.sh          real mode: database + API + live Telegram watcher + triage agent + web app
 #   ./scripts/start.sh --demo   demo mode: separate demo database with fake customers, offline (ADR 0008)
 #
 # Press Ctrl+C once to stop everything.
@@ -78,6 +78,17 @@ if [[ $DEMO == 0 ]]; then
     uv run --quiet python -m kiakia.cli watch --channel email &
     pids+=($!)
   fi
+fi
+
+if [[ "${TRIAGE_AGENT:-auto}" != "off" ]]; then
+  if [[ $DEMO == 1 || "${TRIAGE_AGENT:-auto}" == "rules" || -z "${ANTHROPIC_API_KEY:-}" ]]; then
+    which="free rule-based agent, offline"
+  else
+    which="Claude"
+  fi
+  say "▶ Triage agent ($which): priorities + suggested replies, never sends (ADR 0011)…"
+  uv run --quiet python -m kiakia.cli triage --watch &
+  pids+=($!)
 fi
 
 say "▶ Web app…"

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.4.0
+  version: 1.5.0
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -40,6 +40,8 @@ tags:
     description: The light customer list, with consent asked in the chat and recorded (docs/adr/0007).
   - name: Exports
     description: Download consented customer lists for spreadsheets and ads (docs/adr/0009).
+  - name: Triage
+    description: The triage agent's priority and suggested reply for a waiting conversation (docs/adr/0011). A person always sends.
   - name: Stats
     description: Numbers for the dashboard.
   - name: Health
@@ -84,10 +86,10 @@ paths:
             maxLength: 100
         - name: sort
           in: query
-          description: "`recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only)."
+          description: "`recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only). `priority` = most important first (waiting only): urgent, high, normal, low, not triaged yet; longest waiting first within each (docs/adr/0011)."
           schema:
             type: string
-            enum: [recent, longestWaiting]
+            enum: [recent, longestWaiting, priority]
             default: recent
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -249,6 +251,60 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/conversations/{conversationId}/triage:
+    parameters:
+      - $ref: "#/components/parameters/ConversationId"
+    get:
+      operationId: getTriage
+      tags: [Triage]
+      summary: Get the latest triage of a conversation
+      description: |
+        The agent's latest priority, reason and suggested reply (docs/adr/0011). `upToDate` is
+        `false` when the customer has written again since, or the conversation is no longer waiting.
+      responses:
+        "200":
+          description: The latest triage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Triage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      operationId: runTriage
+      tags: [Triage]
+      summary: Ask the agent to triage this conversation now
+      description: |
+        Runs the triage agent on a **waiting** conversation and stores the result, replacing any
+        earlier triage. Nothing is sent to the customer: the suggested reply is only a suggestion.
+        Takes a few seconds. 409 (`not-waiting`) if nobody is waiting; 502 if the agent couldn't finish;
+        503 if the agent isn't set up or Anthropic's API is unavailable.
+      responses:
+        "200":
+          description: The new triage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Triage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "502":
           $ref: "#/components/responses/BadGateway"
         "503":
@@ -600,6 +656,46 @@ components:
       description: What the conversation is about. Set by staff; a light label, not a CRM (docs/adr/0006).
       enum: [enquiry, order, complaint, other]
 
+    Priority:
+      type: string
+      description: How soon this customer should get a reply, decided by the triage agent (docs/adr/0011).
+      enum: [urgent, high, normal, low]
+
+    Triage:
+      type: object
+      additionalProperties: false
+      description: The triage agent's suggestion for one conversation. Never sent automatically.
+      required: [conversationId, priority, reason, category, suggestedReply, upToDate, agent, createdAt]
+      properties:
+        conversationId:
+          type: integer
+          format: int64
+        priority:
+          $ref: "#/components/schemas/Priority"
+        reason:
+          type: string
+          maxLength: 300
+          description: One line on why this priority, to show next to it.
+          example: Paid 3 days ago and the order hasn't arrived; the customer sounds upset.
+        category:
+          $ref: "#/components/schemas/Category"
+        suggestedReply:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: A draft for a person to check, edit and send. May contain gaps like `[price]` to fill in.
+          example: Hi Ada, I'm so sorry your bag hasn't arrived yet. Let me check with the rider and get back to you within the hour.
+        upToDate:
+          type: boolean
+          description: "`false` when the customer wrote again since, or the conversation is no longer waiting."
+        agent:
+          type: string
+          maxLength: 100
+          description: What made the decision, e.g. `claude-opus-5-5` or `demo`.
+        createdAt:
+          type: string
+          format: date-time
+
     Contact:
       type: object
       additionalProperties: false
@@ -636,6 +732,7 @@ components:
         - unansweredCount
         - category
         - resolvedAt
+        - priority
       properties:
         id:
           type: integer
@@ -677,6 +774,11 @@ components:
           type: [string, "null"]
           format: date-time
           description: When it was marked resolved, or `null`. Stays set if the customer writes again (then `status` is `waiting`).
+        priority:
+          oneOf:
+            - $ref: "#/components/schemas/Priority"
+            - type: "null"
+          description: The triage agent's priority (docs/adr/0011). `null` unless the conversation is waiting and has an up-to-date triage.
 
     ConversationSummary:
       description: A conversation as shown in lists.
@@ -1227,7 +1329,7 @@ components:
             detail: Conversation 999 does not exist.
             instance: /v1/conversations/999
     Conflict:
-      description: "Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, or (`concurrent-change`) someone else changed the same record since you read it."
+      description: "Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, (`concurrent-change`) someone else changed the same record since you read it, or (`not-waiting`) there is nothing to triage."
       content:
         application/problem+json:
           schema:
@@ -1255,7 +1357,8 @@ components:
                 message: must not be empty
     BadGateway:
       description: |
-        The channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
+        For triage: the agent couldn't finish (`agent-error`; try again).
+        For replies: the channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
         couldn't confirm delivery (`delivery-unknown`; it may have arrived, so check the chat before
         sending again with a NEW Idempotency-Key; retrying the same key returns 409 until it expires).
       content:

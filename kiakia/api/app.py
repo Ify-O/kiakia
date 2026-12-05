@@ -18,7 +18,7 @@ import yaml
 from fastapi import Depends, FastAPI, Header, Path, Query, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from kiakia.bootstrap import Services, api_pool, default_senders, pooled_app
+from kiakia.bootstrap import Services, api_pool, default_agent, default_senders, pooled_app
 from kiakia.config import Settings, load_settings
 from kiakia.domain.errors import InvalidInput, InvalidQuery
 from kiakia.domain.models import (
@@ -35,8 +35,9 @@ from kiakia.domain.models import (
     ExportLayout,
     FeedFilter,
     Period,
+    TriageView,
 )
-from kiakia.domain.ports import MessageSender
+from kiakia.domain.ports import MessageSender, TriageAgent
 
 from .errors import install_error_handlers
 from .schemas import (
@@ -52,6 +53,7 @@ from .schemas import (
     MessageOut,
     MessagePageOut,
     ReplyIn,
+    TriageOut,
 )
 from .security import SecurityHeaders
 
@@ -93,7 +95,11 @@ def load_contract() -> dict[str, Any]:
     return contract
 
 
-def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | None = None) -> FastAPI:
+def create_app(
+    settings: Settings,
+    senders: Mapping[Channel, MessageSender] | None = None,
+    agent: TriageAgent | None = None,
+) -> FastAPI:
     contract = load_contract()
     # A few database connections kept open and shared by all requests (review finding M4b):
     # opening a new one per request cost ~55 ms each time. Closed when the API stops.
@@ -116,12 +122,13 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
     # Build the senders ONCE, so the HTTP client and its rate limiting are shared by all
     # requests instead of being created again for every reply (review finding M5).
     senders = senders if senders is not None else default_senders(settings)
+    agent = agent if agent is not None else default_agent(settings)  # built once, shared (ADR 0011)
     api.openapi = lambda: contract  # type: ignore[method-assign]  # /docs shows OUR contract
     install_error_handlers(api)
 
     def get_services() -> Iterator[Services]:
         # One pooled DB connection per request, always given back afterwards (bootstrap.pooled_app).
-        with pooled_app(pool, settings, senders) as services:
+        with pooled_app(pool, settings, senders, agent) as services:
             yield services
 
     ServicesDep = Annotated[Services, Depends(get_services)]
@@ -132,7 +139,7 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
         status: Literal["all", "waiting", "answered", "resolved"] = "all",
         channel: Channel | None = None,
         q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
-        sort: Literal["recent", "longestWaiting"] = "recent",
+        sort: Literal["recent", "longestWaiting", "priority"] = "recent",
         category: Literal["enquiry", "order", "complaint", "other", "none"] | None = None,
         from_: From = None,
         to: To = None,
@@ -216,6 +223,21 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
         response.headers["Location"] = f"/v1/conversations/{conversation_id}/messages"
         response.headers["Idempotent-Replayed"] = "true" if result.replayed else "false"
         return MessageOut.from_domain(result.message)
+
+    # ---------- Triage agent (ADR 0011) ----------
+
+    @api.get(
+        "/v1/conversations/{conversationId}/triage", response_model=TriageOut, response_model_by_alias=True
+    )
+    def get_triage(services: ServicesDep, conversation_id: ConversationId) -> TriageOut:
+        return TriageOut.from_view(services.get_triage().run(conversation_id))
+
+    @api.post(
+        "/v1/conversations/{conversationId}/triage", response_model=TriageOut, response_model_by_alias=True
+    )
+    def run_triage(services: ServicesDep, conversation_id: ConversationId) -> TriageOut:
+        triage = services.triage_conversation().run(conversation_id)
+        return TriageOut.from_view(TriageView(triage=triage, up_to_date=True))
 
     # ---------- Customers + consent (ADR 0007) ----------
 

@@ -11,7 +11,7 @@ Validated with pydantic-settings:
 """
 
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
@@ -55,6 +55,17 @@ class Settings(BaseSettings):
     email_imap_port: Port = Field(default=993, validation_alias="EMAIL_IMAP_PORT")
     email_smtp_host: NonEmpty = Field(default="smtp.gmail.com", validation_alias="EMAIL_SMTP_HOST")
     email_smtp_port: Port = Field(default=465, validation_alias="EMAIL_SMTP_PORT")
+    # Triage agent (docs/adr/0011). Without a key, the SDK also accepts an `ant auth login` profile.
+    anthropic_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="ANTHROPIC_API_KEY")
+    # auto = Claude if ANTHROPIC_API_KEY is set, otherwise the free rule-based agent.
+    triage_agent: Literal["auto", "claude", "rules", "off"] = Field(
+        default="auto", validation_alias="TRIAGE_AGENT"
+    )
+    triage_model: NonEmpty = Field(default="claude-opus-5-5", max_length=100, validation_alias="TRIAGE_MODEL")
+    triage_effort: Literal["low", "medium", "high"] = Field(
+        default="medium", validation_alias="TRIAGE_EFFORT"
+    )
+    business_context: str = Field(default="", max_length=2000, validation_alias="BUSINESS_CONTEXT")
 
     @field_validator("db_password")
     @classmethod
