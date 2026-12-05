@@ -1,7 +1,8 @@
 # Kiakia: Architecture Review
 
 > A review of the code (Week 1, Sprints 1–2, Assignment 2: API + web inbox, customer consent,
-> live watcher and demo mode). Last updated 2026-11-25.
+> live watcher and demo mode). Last updated 05/12/2026: email, the triage agent, the MCP server,
+> Kia and the security review are in A1, A4 and A14.
 > Part A explains how it works, in diagrams. Part B judges it against best practice
 > and lists the weak parts, with evidence and fixes.
 > GitHub draws the diagrams automatically.
@@ -16,14 +17,16 @@ What Kiakia does today, in one picture.
 
 ```mermaid
 flowchart LR
-    C["👤 Customer<br/>sends a message"] --> T["✈️ Telegram<br/>(holds messages ~24h)"]
-    T <-->|"watch: long polling<br/>(getUpdates, 25 s)"| W["👀 kiakia watch<br/>(background worker)"]
-    W -->|"save, clean, no duplicates"| DB[("🐘 PostgreSQL<br/>in Docker")]
-    DB <--> API["⚙️ Kiakia API<br/>(FastAPI, contract = openapi.yaml)"]
-    API <-->|"/v1/… JSON"| WEB["📱 Web inbox<br/>(React, polls every few seconds)"]
+    C["👤 Customer"] --> T["✈️ Telegram"] & E["📧 Email (IMAP)"]
+    T & E <-->|"long polling / checks every 10 s"| W["👀 kiakia watch<br/>(one per channel)"]
+    W -->|"save, clean, no duplicates"| DB[("🐘 PostgreSQL<br/>contact details encrypted (ADR 0014)")]
+    TR["🧭 kiakia triage --watch<br/>(Claude or free rules, ADR 0011)"] <-->|"priority + suggested reply"| DB
+    DB <--> API["⚙️ Kiakia API<br/>(FastAPI, contract = openapi.yaml,<br/>install token, same-site only)"]
+    API <-->|"/v1/… via Vite (adds the token)"| WEB["📱 Web inbox + 👧 Kia (/#kia)"]
     O["🧑‍💼 Business owner"] --> WEB
-    API -->|"reply (sendMessage)"| T
-    S["🚀 scripts/start.sh"] -.->|"starts all of it<br/>(--demo: fake data, offline)"| W & API & WEB & DB
+    API -->|"reply (a person sends)"| T & E
+    MCP["🤖 MCP server (stdio)<br/>Claude Desktop etc."] -->|"read, triage, PROPOSE"| DB
+    S["🚀 scripts/start.sh"] -.->|"starts and restarts all of it<br/>(--demo: fake data, offline)"| W & TR & API & WEB & DB
 ```
 
 ## A2. What kind of architecture is this?
@@ -104,8 +107,11 @@ flowchart TB
 The use cases only know the **interfaces** on the left. The real classes on the right fit into them.
 Tests plug in fakes instead. (This diagram shows the import ports; the API added more of the same kind:
 `ConversationQuery`, `ConversationUpdater`, `MessageSender`, `ReplyStore`, `IdempotencyStore`,
-`CustomerStore`, `OptOutRecorder`, `HealthCheck`. `PostgresStore` implements all the storage ones;
-`TelegramSender` and `DemoSender` both implement `MessageSender`.)
+`CustomerStore`, `OptOutRecorder`, `HealthCheck`, and later `TriageStore`, `AgentBudget`,
+`ProposalStore`. `PostgresStore` implements all the storage ones; since review ARC-11 it is put
+together from one part per area in `adapters/postgres/` (messages, conversations, customers,
+idempotency, agents, with the shared SQL in `_base.py`). `TelegramSender`, `EmailSender` and
+`DemoSender` implement `MessageSender`.)
 
 ```mermaid
 classDiagram
@@ -462,6 +468,36 @@ flowchart LR
 ```
 
 Two independent guards (config **and** the reset query) mean the real database can't be wiped by mistake.
+
+## A14. Triage, MCP and Kia (ADR 0011, 0013, 0015)
+
+```mermaid
+flowchart TB
+    subgraph prepare["1. prepare (short, with the database)"]
+        CL["claim the conversation<br/>(triage_runs: one run at a time)"] --> BU["spend one run of the daily budget<br/>(paid agents only)"] --> SN["read a snapshot: this chat + up to 4 others,<br/>50 messages each, profile without contact details"]
+    end
+    subgraph decide["2. decide (slow, NO database connection)"]
+        AG["agent: Claude with read-only tools,<br/>or free rules"]
+    end
+    subgraph save["3. save (short)"]
+        SV["store it unless a NEWER triage exists"] --> RL["release the claim<br/>(after a failure: wait 1, 2, 4 … min)"]
+    end
+    prepare --> decide --> save
+    INBOX["inbox / Kia: POST /triage"] --> prepare
+    WATCH["kiakia triage --watch"] --> prepare
+    MCPT["MCP get_suggested_reply"] --> prepare
+```
+
+- **A person always sends.** The triage agent and AI assistants only suggest or propose
+  (`reply_proposals`); the owner presses "Use this", reads the warnings, fills any `[gap]`, and
+  sends with the normal idempotent reply. The server refuses a reply with a gap left.
+- **Kia** is a view of the same web app (`/#kia`), one customer at a time, most important first.
+  The inbox and Kia share one send function (`web/src/lib/replies.ts`) and one triage helper
+  (`web/src/lib/triage.ts`).
+- **Front door:** every `/v1` call needs the install token (`.kiakia/.env`), which only the Vite
+  dev server adds; requests from other sites are refused (`api/guard.py`).
+- **Observability:** every API response has an `X-Request-Id`, also in its log lines;
+  `KIAKIA_LOG_FORMAT=json` gives one JSON object per line; `/health/live` and `/health/ready`.
 
 ---
 

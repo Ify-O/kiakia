@@ -18,6 +18,10 @@ changed first, and an ADR explains why.**
 | [0008](0008-demo-mode.md) | Demo mode: own database, fake customers, offline delivery, clearly labelled | Accepted |
 | [0009](0009-customer-rights-and-export.md) | Customer rights (withdraw, forget) and a consented CSV/Excel export for ads | Accepted |
 | [0010](0010-email-channel.md) | Email as the second live channel: IMAP in, SMTP out, only new mail, robots ignored | Accepted |
+| [0011](0011-triage-agent.md) | Triage agent: priority + suggested reply from Claude, read-only tools, a person always sends | Accepted (revised) |
 | [0012](0012-pr-review-agent.md) | A PR review agent in CI: Claude reviews every PR, fixed rules gate the merge | Accepted |
+| [0013](0013-mcp-server.md) | MCP server: six tools for AI assistants over local stdio; assistants propose, only a person sends | Accepted (revised) |
+| [0014](0014-encryption-at-rest.md) | Encrypt contact details (AES-256-GCM, Keychain master key), blind indexes, least-privilege role, retention | Accepted |
+| [0015](0015-kia-desktop-assistant.md) | Kia: a desktop assistant view of the same web app, one customer at a time, a person sends | Accepted |
 
 Template: Status · Context · Decision · Consequences.

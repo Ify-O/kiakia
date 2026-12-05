@@ -74,3 +74,12 @@ def test_channel_problems_do_not_reconnect_the_database():
     importer = FakeImporter([SourceUnavailable("telegram down"), 0])
     WatchMessages(importer, sleep=lambda _: None, reconnect=lambda: attempts.append(1)).run(max_cycles=2)
     assert attempts == []
+
+
+def test_an_unexpected_error_is_logged_and_the_watcher_carries_on_with_a_fresh_connection(caplog):
+    broken = FakeImporter([KeyError("odd update")])
+    fresh = FakeImporter([4])
+    sleeps = []
+    stats = WatchMessages(broken, sleep=sleeps.append, reconnect=lambda: fresh).run(max_cycles=2)
+    assert stats.saved == 4 and stats.errors == 1 and sleeps == [5.0]  # review ERR-9
+    assert "Unexpected error" in caplog.text

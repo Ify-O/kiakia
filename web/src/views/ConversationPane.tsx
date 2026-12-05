@@ -2,13 +2,15 @@ import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, ApiProblem, unwrap, type Category, type Message } from "../api/client";
 import { celebrate, Empty, InlineError, Skeletons, timeLine, useToast } from "../components/common";
 import { ConsentBanner } from "../components/ConsentBanner";
+import { ProposalCard } from "../components/ProposalCard";
+import { TriageCard } from "../components/TriageCard";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { when } from "../lib/format";
+import { DraftStore, MAX_REPLY_LENGTH, replyProblem, sendDraft, unlockWithNewKey } from "../lib/replies";
 import { CATEGORY_LABEL, KIND_LABEL, PLATFORMS, PlatformIcon, PlatformPill } from "../lib/platforms";
 
-/** One draft per conversation. The Idempotency-Key is created once and reused on retries (ADR 0004). */
-export type Draft = { text: string; key: string; locked: boolean };
-const MAX = 4096;
+const LOCKED =
+  "This reply may already have been delivered, so Kiakia won't send it again with the same key. Check the chat on your phone first.";
 
 export function ConversationPane({
   id,
@@ -17,7 +19,7 @@ export function ConversationPane({
   onChanged,
 }: {
   id: number;
-  drafts: Map<number, Draft>;
+  drafts: DraftStore;
   onBack: () => void;
   onChanged: () => void;
 }) {
@@ -36,11 +38,13 @@ export function ConversationPane({
   );
   const [older, setOlder] = useState<Message[]>([]);
   const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
-  const draft = drafts.get(id) ?? { text: "", key: crypto.randomUUID(), locked: false };
-  if (!drafts.has(id)) drafts.set(id, draft);
+  // One draft + Idempotency-Key per conversation, reused on every retry (ADR 0004).
+  const draft = drafts.open(id);
   const [text, setText] = useState(draft.text);
   const [fieldError, setFieldError] = useState("");
-  const [notice, setNotice] = useState<{ kind: "warn" | "bad"; msg: string; offerNewKey?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ kind: "warn" | "bad"; msg: string; offerNewKey?: boolean } | null>(() =>
+    draft.locked ? { kind: "warn", offerNewKey: true, msg: LOCKED } : null,
+  );
   const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -114,64 +118,43 @@ export function ConversationPane({
 
   function updateText(v: string) {
     setText(v);
-    draft.text = v;
+    // Read the draft again: after a send it was deleted, and the next reply must get a NEW key
+    // (writing back the old object would reuse the key of the reply just sent).
+    drafts.set(id, { ...drafts.open(id), text: v });
     setFieldError("");
   }
 
   async function send(e?: FormEvent) {
     e?.preventDefault();
-    const trimmed = text.trim();
     // Same rules as the contract (ReplyCreate), so most mistakes are caught before the network.
-    if (!trimmed) return setFieldError("must not be empty or only spaces");
-    if (trimmed.length > MAX) return setFieldError(`must be at most ${MAX} characters`);
+    const problem = replyProblem(text);
+    if (problem) return setFieldError(problem.message);
     if (draft.locked) {
-      return setNotice({ kind: "warn", offerNewKey: true,
-        msg: "This reply may already have been delivered, so Kiakia won't send it again with the same key. Check the chat on your phone first." });
+      return setNotice({ kind: "warn", offerNewKey: true, msg: LOCKED });
     }
     setSending(true);
     setNotice(null);
     try {
-      const result = await api.POST("/v1/conversations/{conversationId}/replies", {
-        params: { path: { conversationId: id }, header: { "Idempotency-Key": draft.key } },
-        body: { text: trimmed },
-      });
-      unwrap(result);
-      const replayed = result.response.headers.get("Idempotent-Replayed") === "true";
-      toast(replayed ? "✓ Already sent before: not sent twice" : `✓ Sent to ${c!.contact.displayName}`);
-      drafts.delete(id);
-      updateText("");
-      void detail.refresh();
-      void msgs.refresh();
-      onChanged();
-      celebrateIfAllDone();
-    } catch (err) {
-      if (err instanceof ApiProblem) {
-        const fe = err.fieldError("text");
-        if (err.status === 422 && fe) setFieldError(fe);
-        else if (err.kind === "delivery-unknown") {
-          draft.locked = true;
-          setNotice({ kind: "warn", offerNewKey: true,
-            msg: "⚠ We couldn't confirm it was delivered. Check the chat on your phone before sending again." });
-        } else if (err.status === 409) {
-          draft.locked = true;
-          setNotice({ kind: "warn", offerNewKey: true, msg: `⚠ ${err.message}` });
-        } else if (err.status === 502) {
-          setNotice({ kind: "bad", msg: `${err.message} Nothing was sent; your draft is kept.` });
-        } else {
-          setNotice({ kind: "bad", msg: `${err.message} Your draft is kept.` });
-        }
-      } else {
-        // Network problem: we don't know if the request arrived. Retrying with the SAME key is safe.
-        setNotice({ kind: "bad", msg: "Couldn't reach Kiakia. Your draft is kept: press Send again (it's safe, it won't be sent twice)." });
+      const result = await sendDraft(drafts, id, text); // the same send as Kia (lib/replies.ts)
+      if (result.ok) {
+        toast(result.replayed ? "✓ Already sent before: not sent twice" : `✓ Sent to ${c!.contact.displayName}`);
+        setText(""); // the draft is gone; typing the next reply opens a fresh one with a new key
+        void detail.refresh();
+        void msgs.refresh();
+        onChanged();
+        celebrateIfAllDone();
+        return;
       }
+      const out = result.outcome;
+      if (out.field) return setFieldError(out.field);
+      setNotice({ kind: out.lock ? "warn" : "bad", offerNewKey: out.lock, msg: out.lock ? `⚠ ${out.message}` : out.message });
     } finally {
       setSending(false);
     }
   }
 
   function newKey() {
-    draft.key = crypto.randomUUID();
-    draft.locked = false;
+    unlockWithNewKey(drafts, id, text);
     setNotice(null);
     toast("New reply key created. You can send now.");
   }
@@ -259,16 +242,18 @@ export function ConversationPane({
           )}
         </div>
       )}
+      <ProposalCard conversationId={id} onUse={updateText} />
+      {c.status === "waiting" && <TriageCard conversationId={id} onUse={updateText} />}
       <form className="composer" onSubmit={(e) => void send(e)} noValidate>
         <label htmlFor="reply" className="hint">
           Reply via {PLATFORMS[c.channel].label} (Enter sends · Shift+Enter = new line)
         </label>
-        <textarea id="reply" placeholder="Type a reply…" value={text} maxLength={MAX + 100} disabled={sending}
+        <textarea id="reply" placeholder="Type a reply…" value={text} maxLength={MAX_REPLY_LENGTH + 100} disabled={sending}
           aria-invalid={fieldError ? "true" : "false"} aria-describedby="replyErr"
           onChange={(e) => updateText(e.target.value)} onKeyDown={onKey} />
         <div className="line">
           <span className="err" id="replyErr" aria-live="polite">{fieldError && `⚠ text: ${fieldError}`}</span>
-          <span className="counter" style={text.length > MAX ? { color: "var(--red)" } : undefined}>{text.length}/{MAX}</span>
+          <span className="counter" style={text.length > MAX_REPLY_LENGTH ? { color: "var(--red)" } : undefined}>{text.length}/{MAX_REPLY_LENGTH}</span>
         </div>
         <div className="line">
           <span className="hint" title="One Idempotency-Key per draft, reused on retries (ADR 0004)">🔑 {draft.key.slice(0, 8)}…</span>

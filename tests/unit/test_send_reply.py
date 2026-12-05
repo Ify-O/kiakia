@@ -11,7 +11,9 @@ from kiakia.domain.errors import (
     IdempotencyConflict,
     InvalidInput,
     NotFound,
+    SentNotRecorded,
     SourceRejectedRequest,
+    StorageUnavailable,
 )
 from kiakia.domain.models import (
     Channel,
@@ -51,14 +53,17 @@ def conversation(channel=Channel.TELEGRAM):
 class FakeStore:
     """Fake ConversationQuery + ReplyStore + IdempotencyStore (in memory)."""
 
-    def __init__(self, detail=None):
+    def __init__(self, detail=None, record_error=None, release_error=None):
         self.detail = detail if detail is not None else conversation()
         self.keys, self.messages, self.released = {}, {}, []
+        self.record_error, self.release_error = record_error, release_error
 
     def get_conversation(self, conversation_id):
         return self.detail if conversation_id == 1 else None
 
-    def record_reply(self, conversation_id, external_message_id, text, sent_at):
+    def record_reply(self, conversation_id, external_message_id, text, sent_at, completes=None):
+        if self.record_error:
+            raise self.record_error  # like a real transaction: nothing stored, key untouched
         m = StoredMessage(
             len(self.messages) + 1,
             conversation_id,
@@ -70,6 +75,8 @@ class FakeStore:
             Channel.TELEGRAM,
         )
         self.messages[m.id] = m
+        if completes is not None:  # same "transaction" as the reply (ADR 0004)
+            self.keys[completes].update(status="completed", message_id=m.id)
         return m
 
     def get_message(self, message_id):
@@ -86,10 +93,9 @@ class FakeStore:
             return IdempotencyClaim(ClaimOutcome.IN_PROGRESS)
         return IdempotencyClaim(ClaimOutcome.REPLAY, row["message_id"])
 
-    def complete(self, scope, key, message_id):
-        self.keys[(scope, key)].update(status="completed", message_id=message_id)
-
     def release(self, scope, key):
+        if self.release_error:
+            raise self.release_error
         self.released.append(key)
         self.keys.pop((scope, key), None)
 
@@ -190,3 +196,36 @@ def test_channel_without_sender_is_not_supported_and_releases_the_key():
     with pytest.raises(ChannelNotSupported, match="whatsapp"):
         use_case.run(1, "Hello", KEY)
     assert store.released == [KEY]
+
+
+def test_delivered_but_not_saved_says_so_and_keeps_the_key_locked():
+    """Review ERR-1/ERR-6: the customer HAS the reply, so it must never look like "not sent"."""
+    store = FakeStore(record_error=StorageUnavailable("the database is not reachable"))
+    use_case, _, sender = make(store)
+    with pytest.raises(SentNotRecorded, match="reached the customer"):
+        use_case.run(1, "Hello", KEY)
+    assert len(sender.sent) == 1
+    assert store.released == [] and store.keys[(SCOPE, KEY)]["status"] == "in_progress"
+    store.record_error = None
+    retry, _, again = make(store)
+    with pytest.raises(IdempotencyConflict):  # the same key can't send it a second time
+        retry.run(1, "Hello", KEY)
+    assert again.sent == []
+
+
+def test_failed_release_keeps_the_original_error():
+    """If freeing the key fails too, the owner still sees why the send failed (and the key stays locked)."""
+    store = FakeStore(release_error=StorageUnavailable("db down"))
+    use_case, _, _ = make(store, FakeSender(SourceRejectedRequest("telegram: bot was blocked")))
+    with pytest.raises(SourceRejectedRequest, match="blocked"):
+        use_case.run(1, "Hello", KEY)
+    assert store.keys[(SCOPE, KEY)]["status"] == "in_progress"
+
+
+def test_a_reply_with_a_gap_left_is_never_sent():
+    """Review ARC-4: the [gap] rule is the server's, so the inbox, Kia and MCP all obey it."""
+    store = FakeStore()
+    use_case, _, sender = make(store)
+    with pytest.raises(InvalidInput, match=r"\[price\]") as exc:
+        use_case.run(1, "The bag is [price]. Shall I reserve it?", KEY)
+    assert exc.value.field == "text" and store.keys == {} and sender.sent == []

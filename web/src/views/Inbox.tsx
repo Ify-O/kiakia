@@ -4,7 +4,8 @@ import { ConversationRow, Empty, InlineError, Skeletons } from "../components/co
 import { useDebounced, useNow, usePolling } from "../hooks/usePolling";
 import { presetRange, type Preset } from "../lib/format";
 import { CHANNELS, PlatformIcon } from "../lib/platforms";
-import { ConversationPane, type Draft } from "./ConversationPane";
+import type { DraftStore } from "../lib/replies";
+import { ConversationPane } from "./ConversationPane";
 
 type Tab = ConversationStatus | "all";
 type CategoryFilter = "" | "enquiry" | "order" | "complaint" | "other" | "none";
@@ -18,7 +19,7 @@ export function Inbox({
 }: {
   selected: number | null;
   onSelect: (id: number | null) => void;
-  drafts: Map<number, Draft>; // one draft + Idempotency-Key per conversation, kept by App (survives view switches)
+  drafts: DraftStore; // one draft + Idempotency-Key per conversation, kept by App (survives view switches)
 }) {
   const now = useNow();
   const [tab, setTab] = useState<Tab>("waiting");
@@ -30,13 +31,15 @@ export function Inbox({
   const [customTo, setCustomTo] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("");
   const [pages, setPages] = useState(1);
+  // Waiting list order: most important first (triage agent, ADR 0011) or simply longest waiting.
+  const [waitingSort, setWaitingSort] = useState<"priority" | "longestWaiting">("priority");
 
-  const filters = JSON.stringify({ tab, q, channel, preset, customFrom, customTo, category, pages });
+  const filters = JSON.stringify({ tab, q, channel, preset, customFrom, customTo, category, pages, waitingSort });
   // The first `pages` pages are re-polled together (up to the API's max of 100), so the list stays live.
   const list = usePolling(async () => {
     const query = {
       status: tab,
-      sort: tab === "waiting" ? ("longestWaiting" as const) : ("recent" as const),
+      sort: tab === "waiting" ? waitingSort : ("recent" as const),
       limit: Math.min(100, PAGE * pages),
       ...(q ? { q } : {}),
       ...(channel ? { channel } : {}),
@@ -103,6 +106,13 @@ export function Inbox({
                 <input type="date" aria-label="To" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
               </span>
             )}
+            {tab === "waiting" && (
+              <select aria-label="Order" value={waitingSort}
+                onChange={(e) => { setWaitingSort(e.target.value as "priority" | "longestWaiting"); setPages(1); }}>
+                <option value="priority">🧭 Most important first</option>
+                <option value="longestWaiting">⏳ Longest waiting first</option>
+              </select>
+            )}
             <select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value as CategoryFilter)}>
               <option value="">🏷️ Any category</option>
               <option value="enquiry">Enquiry</option>
@@ -156,7 +166,7 @@ export function Inbox({
             onChanged={() => { void list.refresh(); void counts.refresh(); }}
           />
         ) : (
-          <Empty icon="💬"><b>Pick a conversation</b><br />Start with the longest-waiting customer at the top.</Empty>
+          <Empty icon="💬"><b>Pick a conversation</b><br />Start with the customer at the top.</Empty>
         )}
       </section>
     </div>

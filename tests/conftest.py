@@ -10,15 +10,20 @@ import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
+from pydantic import SecretStr
 
 from kiakia.config import load_settings
 
 TEST_DB = "kiakia_test"
+TEST_MASTER_KEY = "dGVzdC1tYXN0ZXIta2V5LW5vdC1hLXNlY3JldC0wMDE"  # 32 bytes, base64url
 
 
 @pytest.fixture(scope="session")
 def test_db_settings():
-    settings = load_settings(require_telegram=False)
+    # A fixed test master key: tests must never touch the real Keychain (ADR 0014).
+    settings = load_settings(require_telegram=False).model_copy(
+        update={"master_key": SecretStr(TEST_MASTER_KEY), "db_app_password": SecretStr("")}
+    )
     try:
         admin = psycopg.connect(
             host=settings.db_host,

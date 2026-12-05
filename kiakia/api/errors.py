@@ -4,6 +4,7 @@ Kiakia's own errors are mapped to HTTP status codes here, in ONE place:
 - request validation:          400 (query/path/header/malformed body) or 422 (body fields)
 - NotFound -> 404, InvalidCursor -> 400
 - SourceRejectedRequest -> 502 (the channel refused), SourceUnavailable/StorageUnavailable -> 503
+- DeliveryUnknown -> 502 delivery-unknown, SentNotRecorded -> 502 sent-not-recorded (ADR 0004)
 - anything else -> 500 with a generic message; details go to the server log only.
 """
 
@@ -16,7 +17,10 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from kiakia.domain.drafts import MAX_LENGTH
 from kiakia.domain.errors import (
+    AgentFailed,
+    AgentUnavailable,
     ConcurrentChange,
     DeliveryUnknown,
     IdempotencyConflict,
@@ -24,10 +28,13 @@ from kiakia.domain.errors import (
     InvalidInput,
     InvalidQuery,
     NotFound,
+    NothingToTriage,
     RateLimited,
+    SentNotRecorded,
     SourceRejectedRequest,
     SourceUnavailable,
     StorageUnavailable,
+    TriageInProgress,
 )
 
 log = logging.getLogger(__name__)
@@ -43,7 +50,7 @@ _FIELD_NAMES = {"idempotency-key": "Idempotency-Key"}
 _FRIENDLY = {
     ("text", "string_pattern_mismatch"): "must not be empty or only spaces",
     ("text", "string_too_short"): "must not be empty",
-    ("text", "string_too_long"): "must be at most 4096 characters",
+    ("text", "string_too_long"): f"must be at most {MAX_LENGTH} characters",
     ("text", "missing"): "is required",
     ("Idempotency-Key", "missing"): "is required (send a unique value per reply, e.g. a UUID)",
     ("Idempotency-Key", "string_pattern_mismatch"): "may only contain letters, digits, '-' and '_'",
@@ -141,6 +148,10 @@ def install_error_handlers(app: FastAPI) -> None:
     async def on_idempotency_conflict(request: Request, exc: IdempotencyConflict) -> JSONResponse:
         return problem(request, 409, "idempotency-key-reused", "Idempotency-Key conflict", str(exc))
 
+    @app.exception_handler(SentNotRecorded)
+    async def on_sent_not_recorded(request: Request, exc: SentNotRecorded) -> JSONResponse:
+        return problem(request, 502, "sent-not-recorded", "Sent, but not saved", str(exc))
+
     @app.exception_handler(DeliveryUnknown)
     async def on_delivery_unknown(request: Request, exc: DeliveryUnknown) -> JSONResponse:
         return problem(
@@ -150,6 +161,23 @@ def install_error_handlers(app: FastAPI) -> None:
             "We could not confirm the message was delivered",
             f"{exc} Check the chat before sending again.",
         )
+
+    @app.exception_handler(AgentFailed)
+    async def on_agent_failed(request: Request, exc: AgentFailed) -> JSONResponse:
+        log.warning("Triage agent failed: %s", exc)
+        return problem(request, 502, "agent-error", "The triage agent couldn't finish", f"{exc} Try again.")
+
+    @app.exception_handler(NothingToTriage)
+    async def on_nothing_to_triage(request: Request, exc: NothingToTriage) -> JSONResponse:
+        return problem(request, 409, "not-waiting", "Nobody is waiting in this conversation", str(exc))
+
+    @app.exception_handler(TriageInProgress)
+    async def on_triage_in_progress(request: Request, exc: TriageInProgress) -> JSONResponse:
+        return problem(request, 409, "triage-in-progress", "The agent is already on it", str(exc))
+
+    @app.exception_handler(AgentUnavailable)
+    async def on_agent_unavailable(request: Request, exc: AgentUnavailable) -> JSONResponse:
+        return problem(request, 503, "agent-unavailable", "The triage agent is unavailable", str(exc))
 
     @app.exception_handler(NotFound)
     async def on_not_found(request: Request, exc: NotFound) -> JSONResponse:

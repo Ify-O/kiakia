@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiProblem, type Conversation } from "../api/client";
 import { ago, duration, heat, since, when, type Heat } from "../lib/format";
-import { CATEGORY_LABEL, PlatformIcon, previewText } from "../lib/platforms";
+import { CATEGORY_LABEL, PRIORITY_LABEL, PlatformIcon, previewText } from "../lib/platforms";
 
 /* ---------- Toasts ---------- */
 
@@ -101,6 +101,9 @@ export function ConversationRow({
       <span style={{ minWidth: 0 }}>
         <span className="name">
           {c.contact.displayName} {c.contact.username && <small>@{c.contact.username}</small>}
+          {c.priority && (
+            <span className={`prio ${c.priority}`} title="Priority from the triage agent">{PRIORITY_LABEL[c.priority]}</span>
+          )}
         </span>
         <span className="preview" style={{ display: "block" }}>
           {previewText(c.lastMessagePreview)}

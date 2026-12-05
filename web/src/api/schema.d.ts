@@ -105,6 +105,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversationId}/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the latest triage of a conversation
+         * @description The agent's latest priority, reason and suggested reply (docs/adr/0011). `upToDate` is
+         *     `false` when the customer has written again since, or the conversation is no longer waiting.
+         */
+        get: operations["getTriage"];
+        put?: never;
+        /**
+         * Ask the agent to triage this conversation now
+         * @description Runs the triage agent on a **waiting** conversation and stores the result, replacing an
+         *     earlier triage unless that one is based on a newer customer message. Nothing is sent to the
+         *     customer: the suggested reply is only a suggestion. Takes a few seconds. `upToDate` is false
+         *     if the customer wrote again while the agent was thinking. 409 `not-waiting` if nobody is
+         *     waiting, 409 `triage-in-progress` if the agent is already working on this conversation (try
+         *     again shortly); 502 if the agent couldn't finish; 503 if the agent isn't set up, today's
+         *     budget is used up, or Anthropic's API is unavailable.
+         */
+        post: operations["runTriage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{conversationId}/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the reply an AI assistant proposed
+         * @description The reply an assistant proposed over MCP (docs/adr/0013). It was **not** sent: show it to
+         *     the owner, who can copy it into the reply box and send it with createReply. 404 if none.
+         *     Sending any reply to the conversation removes the proposal.
+         */
+        get: operations["getProposal"];
+        put?: never;
+        post?: never;
+        /** Discard the proposed reply */
+        delete: operations["discardProposal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/messages": {
         parameters: {
             query?: never;
@@ -268,6 +328,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/health/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ready to work
+         * @description Same as `/health`: `200` when the API and its database work; `503` when the database is unreachable.
+         */
+        get: operations["getReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/health/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The process answers
+         * @description `200` whenever the API process runs. Doesn't call the database, so a database outage doesn't make it fail.
+         */
+        get: operations["getLiveness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -295,6 +395,55 @@ export interface components {
          * @enum {string}
          */
         Category: "enquiry" | "order" | "complaint" | "other";
+        /**
+         * @description How soon this customer should get a reply, decided by the triage agent (docs/adr/0011).
+         * @enum {string}
+         */
+        Priority: "urgent" | "high" | "normal" | "low";
+        /** @description The triage agent's suggestion for one conversation. Never sent automatically. */
+        Triage: {
+            /** Format: int64 */
+            conversationId: number;
+            priority: components["schemas"]["Priority"];
+            /**
+             * @description One line on why this priority, to show next to it.
+             * @example Paid 3 days ago and the order hasn't arrived; the customer sounds upset.
+             */
+            reason: string;
+            category: components["schemas"]["Category"];
+            /**
+             * @description A draft for a person to check, edit and send. May contain gaps like `[price]` to fill in.
+             * @example Hi Ada, I'm so sorry your bag hasn't arrived yet. Let me check with the rider and get back to you within the hour.
+             */
+            suggestedReply: string;
+            /** @description `false` when the customer wrote again since, or the conversation is no longer waiting. */
+            upToDate: boolean;
+            /** @description What made the decision, e.g. `claude-opus-5-5` or `demo`. */
+            agent: string;
+            /** Format: date-time */
+            createdAt: string;
+            warnings: components["schemas"]["DraftWarnings"];
+        };
+        /**
+         * @description Reasons to read a draft twice before sending: it contains a link, an email address, an
+         *     account or card number, a phone number, or asks for a payment. A draft written after reading
+         *     customer text can be steered by that text. Warnings, not blocks. Empty = nothing unusual.
+         * @example [
+         *       "contains an account or card number"
+         *     ]
+         */
+        DraftWarnings: string[];
+        /** @description A reply an AI assistant proposed. Nothing was sent; the owner decides. */
+        Proposal: {
+            /** Format: int64 */
+            conversationId: number;
+            text: string;
+            /** @description Who proposed it, e.g. `mcp`. */
+            source: string;
+            /** Format: date-time */
+            createdAt: string;
+            warnings: components["schemas"]["DraftWarnings"];
+        };
         Contact: {
             /** Format: int64 */
             id: number;
@@ -350,6 +499,8 @@ export interface components {
              * @description When it was marked resolved, or `null`. Stays set if the customer writes again (then `status` is `waiting`).
              */
             resolvedAt: string | null;
+            /** @description The triage agent's priority (docs/adr/0011). `null` unless the conversation is waiting and has an up-to-date triage. */
+            priority: components["schemas"]["Priority"] | null;
         };
         /** @description A conversation as shown in lists. */
         ConversationSummary: components["schemas"]["ConversationFields"];
@@ -511,7 +662,7 @@ export interface components {
             email?: string;
         };
         ReplyCreate: {
-            /** @description The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit). */
+            /** @description The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit). A reply that still has a gap like `[price]` is refused with 422, so a suggestion can't go out half-filled. */
             text: string;
         };
         PageInfo: {
@@ -567,8 +718,11 @@ export interface components {
         Health: {
             /** @enum {string} */
             status: "ok";
-            /** @enum {string} */
-            database: "ok";
+            /**
+             * @description `not-checked` from `/health/live`, which doesn't call the database.
+             * @enum {string}
+             */
+            database: "ok" | "not-checked";
             /** @description True when running on the demo database with fake customers (docs/adr/0008). */
             demoMode: boolean;
         };
@@ -597,6 +751,42 @@ export interface components {
         };
     };
     responses: {
+        /** @description The `X-Kiakia-Token` header is missing or wrong (review SEC-3). The web app's dev server adds it. */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://kiakia.app/problems/unauthorized",
+                 *       "title": "Missing or wrong API token",
+                 *       "status": 401,
+                 *       "detail": "Send the install's token in X-Kiakia-Token (the web app does this for you).",
+                 *       "instance": "/v1/conversations"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The request came from another website (`Sec-Fetch-Site` or `Origin`), so it is refused. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "https://kiakia.app/problems/cross-site-request",
+                 *       "title": "Requests from other sites are refused",
+                 *       "status": 403,
+                 *       "detail": "Kiakia only answers its own pages.",
+                 *       "instance": "/v1/conversations"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description The request is malformed (e.g. a query value of the wrong type, an invalid cursor or a missing header). */
         BadRequest: {
             headers: {
@@ -639,7 +829,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, or (`concurrent-change`) someone else changed the same record since you read it. */
+        /** @description Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, (`concurrent-change`) someone else changed the same record since you read it, or (`not-waiting`) there is nothing to triage. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -682,9 +872,12 @@ export interface components {
             };
         };
         /**
-         * @description The channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
+         * @description For triage: the agent couldn't finish (`agent-error`; try again).
+         *     For replies: the channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
          *     couldn't confirm delivery (`delivery-unknown`; it may have arrived, so check the chat before
-         *     sending again with a NEW Idempotency-Key; retrying the same key returns 409 until it expires).
+         *     sending again with a NEW Idempotency-Key; retrying the same key keeps returning 409), or it was
+         *     delivered but couldn't be saved (`sent-not-recorded`; the customer HAS it: don't send again).
+         *     Only `channel-error` means nothing was sent. In-progress keys never expire by themselves.
          */
         BadGateway: {
             headers: {
@@ -777,8 +970,8 @@ export interface operations {
                 channel?: components["schemas"]["Channel"];
                 /** @description Case-insensitive search in the customer's name or username. */
                 q?: string;
-                /** @description `recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only). */
-                sort?: "recent" | "longestWaiting";
+                /** @description `recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only). `priority` = most important first (waiting only): urgent, high, normal, low, not triaged yet; longest waiting first within each (docs/adr/0011). */
+                sort?: "recent" | "longestWaiting" | "priority";
                 /** @description How many items to return (1–100). */
                 limit?: components["parameters"]["Limit"];
                 /** @description Opaque value from `page.nextCursor` of the previous page. Don't build or change it. Any value the server didn't issue for this list (and sort order) returns 400. */
@@ -800,6 +993,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -826,6 +1021,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
@@ -863,6 +1060,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
@@ -896,6 +1095,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
@@ -942,11 +1143,129 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["BadGateway"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getTriage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest triage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Triage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    runTriage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new triage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Triage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["BadGateway"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    discardProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discarded. Asking again returns 404. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -982,6 +1301,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1018,6 +1339,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1044,6 +1367,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
@@ -1069,6 +1394,8 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
@@ -1112,6 +1439,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
@@ -1143,6 +1472,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1178,6 +1509,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -1201,6 +1534,47 @@ export interface operations {
                 };
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getReadiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Everything works. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getLiveness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The API process runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
         };
     };
 }
