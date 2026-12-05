@@ -12,6 +12,8 @@ import schemathesis
 from hypothesis import HealthCheck, settings
 from schemathesis.checks import positive_data_acceptance
 
+from tests.contract.conftest import TEST_TOKEN
+
 pytestmark = pytest.mark.integration
 
 
@@ -21,6 +23,18 @@ def api_schema(client):
 
 
 schema = schemathesis.pytest.from_fixture("api_schema")
+
+
+@schema.auth()
+class InstallToken:
+    """The install's API token (review SEC-3). Registered as auth, not forced into every request,
+    so Schemathesis can still check that a request WITHOUT it is refused."""
+
+    def get(self, case, context):
+        return TEST_TOKEN
+
+    def set(self, case, data, context):
+        case.headers = {**(case.headers or {}), "X-Kiakia-Token": data}
 
 
 @schema.parametrize()

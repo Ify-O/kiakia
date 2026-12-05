@@ -10,6 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from pydantic.alias_generators import to_camel
 
+from kiakia.application.proposals import ProposalView
+from kiakia.domain.drafts import MAX_LENGTH, draft_warnings
 from kiakia.domain.models import (
     Category,
     Channel,
@@ -27,7 +29,9 @@ from kiakia.domain.models import (
     InboxStats,
     MessageKind,
     Page,
+    Priority,
     StoredMessage,
+    TriageView,
 )
 
 
@@ -63,6 +67,7 @@ class ConversationSummaryOut(ApiModel):
     unanswered_count: int
     category: Category | None
     resolved_at: datetime | None
+    priority: Priority | None
 
     @classmethod
     def from_domain(cls, c: ConversationSummary) -> "ConversationSummaryOut":
@@ -84,6 +89,53 @@ class ConversationSummaryOut(ApiModel):
             unanswered_count=c.unanswered_count,
             category=c.category,
             resolved_at=_utc_or_none(c.resolved_at),
+            priority=c.priority,
+        )
+
+
+class TriageOut(ApiModel):
+    conversation_id: int
+    priority: Priority
+    reason: str
+    category: Category
+    suggested_reply: str
+    up_to_date: bool
+    agent: str
+    created_at: datetime
+    warnings: list[str]
+
+    @classmethod
+    def from_view(cls, v: TriageView) -> "TriageOut":
+        t, d = v.triage, v.triage.decision
+        return cls(
+            conversation_id=t.conversation_id,
+            priority=d.priority,
+            reason=d.reason,
+            category=d.category,
+            suggested_reply=d.suggested_reply,
+            up_to_date=v.up_to_date,
+            agent=t.agent,
+            created_at=_utc(t.created_at),
+            warnings=draft_warnings(d.suggested_reply),
+        )
+
+
+class ProposalOut(ApiModel):
+    conversation_id: int
+    text: str
+    source: str
+    created_at: datetime
+    warnings: list[str]
+
+    @classmethod
+    def from_view(cls, v: ProposalView) -> "ProposalOut":
+        p = v.proposal
+        return cls(
+            conversation_id=p.conversation_id,
+            text=p.text,
+            source=p.source,
+            created_at=_utc(p.created_at),
+            warnings=v.warnings,
         )
 
 
@@ -240,7 +292,7 @@ class ConversationUpdateIn(ApiModel):
 class ReplyIn(ApiModel):
     """Request body of POST /replies. Same rules as ReplyCreate in openapi.yaml."""
 
-    text: str = Field(min_length=1, max_length=4096, pattern=r"\S")  # \S: not only spaces
+    text: str = Field(min_length=1, max_length=MAX_LENGTH, pattern=r"\S")  # \S: not only spaces
 
 
 class HealthOut(ApiModel):

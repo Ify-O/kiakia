@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.4.0
+  version: 1.9.1
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -15,6 +15,10 @@ info:
     - Errors use **RFC 9457 Problem Details** (`application/problem+json`, see `docs/adr/0002`).
     - Fields that can be empty are marked nullable (`type: [string, "null"]`); they're always
       present in responses, never omitted.
+    - Every `/v1` call needs the install's token in `X-Kiakia-Token`, and calls from other websites
+      are refused (401 / 403). `/health`, `/health/live` and `/health/ready` are open.
+      Every response carries an `X-Request-Id` (yours, if you send a short plain one), which
+      also appears in the server's log lines for that request.
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -27,7 +31,8 @@ servers:
     description: Local development (the API runs on your own laptop)
 
 # No authentication yet: the API only runs locally. Staff logins come with the multi-user work.
-security: []
+security:
+  - apiToken: []
 
 tags:
   - name: Conversations
@@ -40,6 +45,10 @@ tags:
     description: The light customer list, with consent asked in the chat and recorded (docs/adr/0007).
   - name: Exports
     description: Download consented customer lists for spreadsheets and ads (docs/adr/0009).
+  - name: Triage
+    description: The triage agent's priority and suggested reply for a waiting conversation (docs/adr/0011). A person always sends.
+  - name: Proposals
+    description: Replies proposed by an AI assistant over MCP (docs/adr/0013). They are never sent by themselves; the owner sends them from Kiakia.
   - name: Stats
     description: Numbers for the dashboard.
   - name: Health
@@ -84,10 +93,10 @@ paths:
             maxLength: 100
         - name: sort
           in: query
-          description: "`recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only)."
+          description: "`recent` = most recent message first. `longestWaiting` = longest-waiting customer first (waiting conversations only). `priority` = most important first (waiting only): urgent, high, normal, low, not triaged yet; longest waiting first within each (docs/adr/0011)."
           schema:
             type: string
-            enum: [recent, longestWaiting]
+            enum: [recent, longestWaiting, priority]
             default: recent
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -100,6 +109,10 @@ paths:
                 $ref: "#/components/schemas/ConversationPage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -122,6 +135,10 @@ paths:
                 $ref: "#/components/schemas/ConversationDetail"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -155,6 +172,10 @@ paths:
                 $ref: "#/components/schemas/ConversationDetail"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -184,6 +205,10 @@ paths:
                 $ref: "#/components/schemas/MessagePage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -243,6 +268,10 @@ paths:
                 $ref: "#/components/schemas/Message"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -251,6 +280,121 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "502":
           $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/conversations/{conversationId}/triage:
+    parameters:
+      - $ref: "#/components/parameters/ConversationId"
+    get:
+      operationId: getTriage
+      tags: [Triage]
+      summary: Get the latest triage of a conversation
+      description: |
+        The agent's latest priority, reason and suggested reply (docs/adr/0011). `upToDate` is
+        `false` when the customer has written again since, or the conversation is no longer waiting.
+      responses:
+        "200":
+          description: The latest triage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Triage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      operationId: runTriage
+      tags: [Triage]
+      summary: Ask the agent to triage this conversation now
+      description: |
+        Runs the triage agent on a **waiting** conversation and stores the result, replacing an
+        earlier triage unless that one is based on a newer customer message. Nothing is sent to the
+        customer: the suggested reply is only a suggestion. Takes a few seconds. `upToDate` is false
+        if the customer wrote again while the agent was thinking. 409 `not-waiting` if nobody is
+        waiting, 409 `triage-in-progress` if the agent is already working on this conversation (try
+        again shortly); 502 if the agent couldn't finish; 503 if the agent isn't set up, today's
+        budget is used up, or Anthropic's API is unavailable.
+      responses:
+        "200":
+          description: The new triage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Triage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/conversations/{conversationId}/proposal:
+    parameters:
+      - $ref: "#/components/parameters/ConversationId"
+    get:
+      operationId: getProposal
+      tags: [Proposals]
+      summary: Get the reply an AI assistant proposed
+      description: |
+        The reply an assistant proposed over MCP (docs/adr/0013). It was **not** sent: show it to
+        the owner, who can copy it into the reply box and send it with createReply. 404 if none.
+        Sending any reply to the conversation removes the proposal.
+      responses:
+        "200":
+          description: The proposal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      operationId: discardProposal
+      tags: [Proposals]
+      summary: Discard the proposed reply
+      responses:
+        "204":
+          description: Discarded. Asking again returns 404.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -286,6 +430,10 @@ paths:
                 $ref: "#/components/schemas/FeedPage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -331,6 +479,10 @@ paths:
                 $ref: "#/components/schemas/CustomerPage"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -353,6 +505,10 @@ paths:
                 $ref: "#/components/schemas/CustomerDetail"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -373,6 +529,10 @@ paths:
           description: Forgotten. Asking again returns 404.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -420,6 +580,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -449,6 +613,10 @@ paths:
                 $ref: "#/components/schemas/InboxStats"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -500,6 +668,10 @@ paths:
                 contentEncoding: binary
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -508,6 +680,7 @@ paths:
   /health:
     get:
       operationId: getHealth
+      security: []
       tags: [Health]
       summary: Health check
       description: "`200` when the API and its database work; `503` when the database is unreachable."
@@ -520,8 +693,47 @@ paths:
                 $ref: "#/components/schemas/Health"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /health/ready:
+    get:
+      operationId: getReadiness
+      security: []
+      tags: [Health]
+      summary: Ready to work
+      description: "Same as `/health`: `200` when the API and its database work; `503` when the database is unreachable."
+      responses:
+        "200":
+          description: Everything works.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /health/live:
+    get:
+      operationId: getLiveness
+      security: []
+      tags: [Health]
+      summary: The process answers
+      description: "`200` whenever the API process runs. Doesn't call the database, so a database outage doesn't make it fail."
+      responses:
+        "200":
+          description: The API process runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
 
 components:
+  securitySchemes:
+    apiToken:
+      type: apiKey
+      in: header
+      name: X-Kiakia-Token
+      description: |
+        A secret made once per install and kept in `.kiakia/.env` (owner-only permissions).
+        The web app never sees it: the Vite dev server adds it to every /v1 call it forwards.
+        Requests from other websites are refused even with it (review SEC-3).
   parameters:
     ConversationId:
       name: conversationId
@@ -600,6 +812,83 @@ components:
       description: What the conversation is about. Set by staff; a light label, not a CRM (docs/adr/0006).
       enum: [enquiry, order, complaint, other]
 
+    Priority:
+      type: string
+      description: How soon this customer should get a reply, decided by the triage agent (docs/adr/0011).
+      enum: [urgent, high, normal, low]
+
+    Triage:
+      type: object
+      additionalProperties: false
+      description: The triage agent's suggestion for one conversation. Never sent automatically.
+      required: [conversationId, priority, reason, category, suggestedReply, upToDate, agent, createdAt, warnings]
+      properties:
+        conversationId:
+          type: integer
+          format: int64
+        priority:
+          $ref: "#/components/schemas/Priority"
+        reason:
+          type: string
+          maxLength: 300
+          description: One line on why this priority, to show next to it.
+          example: Paid 3 days ago and the order hasn't arrived; the customer sounds upset.
+        category:
+          $ref: "#/components/schemas/Category"
+        suggestedReply:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: A draft for a person to check, edit and send. May contain gaps like `[price]` to fill in.
+          example: Hi Ada, I'm so sorry your bag hasn't arrived yet. Let me check with the rider and get back to you within the hour.
+        upToDate:
+          type: boolean
+          description: "`false` when the customer wrote again since, or the conversation is no longer waiting."
+        agent:
+          type: string
+          maxLength: 100
+          description: What made the decision, e.g. `claude-opus-5-5` or `demo`.
+        createdAt:
+          type: string
+          format: date-time
+        warnings:
+          $ref: "#/components/schemas/DraftWarnings"
+
+    DraftWarnings:
+      type: array
+      maxItems: 10
+      description: |
+        Reasons to read a draft twice before sending: it contains a link, an email address, an
+        account or card number, a phone number, or asks for a payment. A draft written after reading
+        customer text can be steered by that text. Warnings, not blocks. Empty = nothing unusual.
+      items:
+        type: string
+        maxLength: 100
+      example: [contains an account or card number]
+
+    Proposal:
+      type: object
+      additionalProperties: false
+      description: A reply an AI assistant proposed. Nothing was sent; the owner decides.
+      required: [conversationId, text, source, createdAt, warnings]
+      properties:
+        conversationId:
+          type: integer
+          format: int64
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        source:
+          type: string
+          maxLength: 100
+          description: Who proposed it, e.g. `mcp`.
+        createdAt:
+          type: string
+          format: date-time
+        warnings:
+          $ref: "#/components/schemas/DraftWarnings"
+
     Contact:
       type: object
       additionalProperties: false
@@ -636,6 +925,7 @@ components:
         - unansweredCount
         - category
         - resolvedAt
+        - priority
       properties:
         id:
           type: integer
@@ -677,6 +967,11 @@ components:
           type: [string, "null"]
           format: date-time
           description: When it was marked resolved, or `null`. Stays set if the customer writes again (then `status` is `waiting`).
+        priority:
+          oneOf:
+            - $ref: "#/components/schemas/Priority"
+            - type: "null"
+          description: The triage agent's priority (docs/adr/0011). `null` unless the conversation is waiting and has an up-to-date triage.
 
     ConversationSummary:
       description: A conversation as shown in lists.
@@ -1030,7 +1325,9 @@ components:
           minLength: 1
           maxLength: 4096
           pattern: "\\S"
-          description: The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit).
+          not:
+            pattern: "\\[[^\\]\\n]{1,40}\\]"
+          description: The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit). A reply that still has a gap like `[price]` is refused with 422, so a suggestion can't go out half-filled.
 
     PageInfo:
       type: object
@@ -1153,7 +1450,8 @@ components:
           enum: [ok]
         database:
           type: string
-          enum: [ok]
+          enum: [ok, not-checked]
+          description: "`not-checked` from `/health/live`, which doesn't call the database."
         demoMode:
           type: boolean
           description: True when running on the demo database with fake customers (docs/adr/0008).
@@ -1199,6 +1497,30 @@ components:
             $ref: "#/components/schemas/FieldError"
 
   responses:
+    Unauthorized:
+      description: The `X-Kiakia-Token` header is missing or wrong (review SEC-3). The web app's dev server adds it.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://kiakia.app/problems/unauthorized
+            title: Missing or wrong API token
+            status: 401
+            detail: Send the install's token in X-Kiakia-Token (the web app does this for you).
+            instance: /v1/conversations
+    Forbidden:
+      description: The request came from another website (`Sec-Fetch-Site` or `Origin`), so it is refused.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://kiakia.app/problems/cross-site-request
+            title: Requests from other sites are refused
+            status: 403
+            detail: Kiakia only answers its own pages.
+            instance: /v1/conversations
     BadRequest:
       description: The request is malformed (e.g. a query value of the wrong type, an invalid cursor or a missing header).
       content:
@@ -1227,7 +1549,7 @@ components:
             detail: Conversation 999 does not exist.
             instance: /v1/conversations/999
     Conflict:
-      description: "Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, or (`concurrent-change`) someone else changed the same record since you read it."
+      description: "Conflict: the `Idempotency-Key` was already used with a different request body or is still being processed, (`concurrent-change`) someone else changed the same record since you read it, or (`not-waiting`) there is nothing to triage."
       content:
         application/problem+json:
           schema:
@@ -1255,9 +1577,12 @@ components:
                 message: must not be empty
     BadGateway:
       description: |
-        The channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
+        For triage: the agent couldn't finish (`agent-error`; try again).
+        For replies: the channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
         couldn't confirm delivery (`delivery-unknown`; it may have arrived, so check the chat before
-        sending again with a NEW Idempotency-Key; retrying the same key returns 409 until it expires).
+        sending again with a NEW Idempotency-Key; retrying the same key keeps returning 409), or it was
+        delivered but couldn't be saved (`sent-not-recorded`; the customer HAS it: don't send again).
+        Only `channel-error` means nothing was sent. In-progress keys never expire by themselves.
       content:
         application/problem+json:
           schema:

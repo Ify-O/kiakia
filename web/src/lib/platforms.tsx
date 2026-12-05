@@ -94,6 +94,14 @@ export const CATEGORY_LABEL: Record<string, string> = {
   none: "Uncategorised",
 };
 
+/** Triage agent priorities (ADR 0011). */
+export const PRIORITY_LABEL: Record<string, string> = {
+  urgent: "🔴 Urgent",
+  high: "🟠 High",
+  normal: "🔵 Normal",
+  low: "⚪ Low",
+};
+
 export const KIND_LABEL: Record<string, string> = {
   voice: "🎤 Voice note",
   audio: "🎵 Audio",

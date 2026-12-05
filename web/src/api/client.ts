@@ -24,6 +24,9 @@ export type ConsentStatus = S["ConsentStatus"];
 export type Customer = S["Customer"];
 export type CustomerDetail = S["CustomerDetail"];
 export type ConsentRecord = S["ConsentRecord"];
+export type Priority = S["Priority"];
+export type Triage = S["Triage"];
+export type Proposal = S["Proposal"];
 
 /** An error response from the API, in RFC 9457 Problem Details form (docs/adr/0002). */
 export class ApiProblem extends Error {

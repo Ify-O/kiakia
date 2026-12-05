@@ -25,7 +25,10 @@ Then open http://localhost:5173. Ctrl+C stops everything.
 
 - **Live messages:** `uv run python -m kiakia.cli watch` keeps listening to Telegram (long polling),
   and `watch --channel email` checks the email inbox every 10 s (see "Email channel" below),
-  so new messages appear in the inbox within seconds. The start script runs both for you.
+  so new messages appear in the inbox within seconds. The start script runs both for you, and
+  restarts a watcher or the triage agent if it stops (after 5 s, then up to 60 s). It reads `.env`
+  through Python (`kiakia start-env`), never as shell code, and stops everything if the API or the
+  web app dies.
 - **Demo mode** ([ADR 0008](docs/adr/0008-demo-mode.md)): `KIAKIA_DEMO=1` with a database whose name
   ends in `demo` (the script creates `kiakia_demo`). `seed-demo` resets and fills it.
   `import` and `watch` are disabled, and the web app shows a 🎬 ribbon.
@@ -36,6 +39,98 @@ Then open http://localhost:5173. Ctrl+C stops everything.
   File → Import) or a Google Ads Customer Match file. Only customers who said YES to offers are included.
   API: `GET /v1/exports/customers?format=csv|xlsx&layout=standard|google-ads`.
 - **Presenting?** Follow [docs/DEMO.md](docs/DEMO.md).
+- **The API is locked to this computer and this app:** every `/v1` call needs a secret token
+  (made once in `.kiakia/.env`, never committed), which the web app's dev server adds for you, and
+  calls from other websites are refused. Scripts can send it as `X-Kiakia-Token`.
+- **Paid triage has a daily budget:** `TRIAGE_DAILY_LIMIT` (default 200 Claude runs a day). After
+  that, triage says so and you write replies yourself until tomorrow. The free agent has no limit.
+- **Customers' details are encrypted** ([ADR 0014](docs/adr/0014-encryption-at-rest.md)): names,
+  phones and emails they give you are stored with AES-256-GCM; the master key is in your macOS
+  Keychain ("Kiakia master key"), so keep your Keychain backed up. The app connects to the database
+  as a limited role, old records are deleted on a schedule, and logs never contain customer details.
+  Turn on FileVault: it protects the messages too.
+- **Kia's desktop alerts** only say how many customers are waiting. Tick *Names in alerts* in Kia if
+  you want names and messages on your lock screen.
+
+## Triage agent (ADR 0011)
+
+An AI agent that looks at every customer who is waiting, decides how urgent it is
+(🔴 urgent, 🟠 high, 🔵 normal, ⚪ low), says why, and drafts a reply. **It never sends anything:**
+*Use this reply* copies the draft into the reply box, you edit it and press Send.
+Details, privacy and safety: [docs/adr/0011-triage-agent.md](docs/adr/0011-triage-agent.md).
+
+- **How it's an agent:** Claude gets read-only tools (`read_messages`, `get_customer_profile`, limited to
+  that one customer) and decides what to read before calling `submit_triage`
+  ([kiakia/adapters/anthropic/triage_agent.py](kiakia/adapters/anthropic/triage_agent.py)).
+  `kiakia triage --watch` keeps running and triages new waiting chats every 15 s.
+- **Free by default:** without a key, a rule-based agent does the triage
+  ([kiakia/adapters/rules/triage.py](kiakia/adapters/rules/triage.py)): no cost, nothing leaves your
+  laptop, tuned for wholesale messages (quotes, bulk quantities, MOQ, missing or tarnished items).
+  It's less clever: replies are templates with `[gaps]`. Demo mode always uses it.
+- **Claude (optional, paid):** put `ANTHROPIC_API_KEY=…` in `.env` (and `BUSINESS_CONTEXT="what you sell…"`).
+  `TRIAGE_AGENT=auto|claude|rules|off` overrides the choice. `./scripts/start.sh` starts the agent either way.
+- **Inbox:** *Waiting → 🧭 Most important first*. API: `GET/POST /v1/conversations/{id}/triage`,
+  `GET /v1/conversations?sort=priority`. CLI: `uv run python -m kiakia.cli triage [--watch]`.
+
+## Kia: the desktop assistant
+
+<img src="web/public/kia.svg" alt="Kia" width="72" align="right" />
+
+Kia is a desktop app with her own icon. She walks you through every waiting customer, most important
+first: what they said, why it matters, and a suggested reply next to the box. Press **Use this**, edit
+it and press **Send** (⌘↵), or **Skip**. She never sends by herself, and Kiakia refuses a reply that
+still has a `[gap]` like `[price]`. Replies your AI assistant proposed (MCP) show up here too.
+Type to her: *"who's waiting"*, *"numbers"*, *"next"*, *"back"*, or a customer's name.
+She tells you (🔔) when someone new writes. Free and offline: she uses the triage agent's drafts
+(ADR 0011), not a chat AI.
+
+- **Install (macOS):** `./desktop/make-kia-app.sh`. It puts `Kia.app` in `~/Applications` and Kia on
+  your Desktop. Drag it to the Dock to pin it.
+- **Clicking Kia** opens her window (a Chrome app window, otherwise your browser) at
+  `http://localhost:5173/#kia`. If Kiakia isn't running, she first starts `./scripts/start.sh` in a
+  Terminal window. macOS asks once to let Kia control Terminal, because it doesn't let new apps open
+  files in Documents directly. Stop Kiakia with Ctrl+C in that window.
+- Code: [web/src/views/Kia.tsx](web/src/views/Kia.tsx), [desktop/make-kia-app.sh](desktop/make-kia-app.sh).
+
+## MCP server: use Kiakia from Claude Desktop, Cursor or ChatGPT (ADR 0013)
+
+An MCP server is "an API for AI assistants": the assistant sees Kiakia's tools and calls them when
+you ask things like *"who is waiting, and what should I say to them?"*. It's free: no API key, your
+assistant's own plan pays for the model. Details and privacy: [docs/adr/0013-mcp-server.md](docs/adr/0013-mcp-server.md).
+
+| Tool | What it does |
+|---|---|
+| `list_waiting_conversations` | who is waiting, most important first |
+| `read_conversation` | the messages of one chat |
+| `get_suggested_reply` | priority, reason and a draft reply (the triage agent) |
+| `propose_reply` | puts a reply in Kiakia for you to send: **assistants can't send** |
+| `find_customers` | find a customer by name, with their chats (never phone or email) |
+| `inbox_stats` | waiting count, response rate, median first-reply time |
+
+**Set up Claude Desktop** (the database must be running: `docker compose up -d`):
+
+1. Find two paths: `which uv` and `pwd` (inside this folder).
+2. In Claude Desktop: *Settings → Developer → Edit Config*. Add this to `claude_desktop_config.json`
+   (keep anything already there) and put in your two paths:
+   ```json
+   {
+     "mcpServers": {
+       "kiakia": {
+         "command": "/ABSOLUTE/PATH/TO/uv",
+         "args": ["--directory", "/ABSOLUTE/PATH/TO/kiakia", "run", "python", "-m", "kiakia.mcp_server"]
+       }
+     }
+   }
+   ```
+   To try it on the fake demo customers instead, add
+   `"env": {"KIAKIA_DEMO": "1", "POSTGRES_DB": "kiakia_demo"}` next to `"args"` (start demo mode once
+   first so the demo database exists; replies then go nowhere).
+3. Quit Claude Desktop completely (⌘Q) and open it again. If macOS asks whether Claude may use your
+   Documents folder, allow it. The tools appear under the 🔨 / *Search and tools* menu.
+4. Ask: *"Who is waiting on Kiakia? Suggest a reply for the most important one."*
+
+Test it without any assistant: `npx @modelcontextprotocol/inspector uv run python -m kiakia.mcp_server`.
+Code: [kiakia/mcp_server.py](kiakia/mcp_server.py); tests: [tests/integration/test_mcp_server.py](tests/integration/test_mcp_server.py).
 
 ## Email channel (ADR 0010)
 
@@ -143,7 +238,8 @@ Then open <http://localhost:8000/docs> to browse and try the API (it shows `open
 | `GET /v1/customers`, `GET /v1/customers/{id}` | The customer list (search, consent filters) and one customer with their consent history |
 | `POST /v1/customers/{id}/consent` | Record that we asked, or the customer's YES / NO / withdrawal (details only with a YES) |
 | `GET /v1/stats` | Dashboard numbers for a period: response rate, typical reply time, per platform, per category |
-| `GET /health` | API + database health |
+| `GET /health` | API + database health (same as `/health/ready`) |
+| `GET /health/live` | the API process answers (no database call) |
 
 Lint the contract: `npx @redocly/cli@2.83.0 lint openapi.yaml` (Node 22, see `.nvmrc`).
 

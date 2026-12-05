@@ -5,7 +5,7 @@ implement them. That is the decoupling: swap or add an adapter and the use
 cases don't change. Each port is small (interface segregation).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from .models import (
@@ -30,10 +30,14 @@ from .models import (
     Message,
     Period,
     Reject,
+    ReplyProposal,
     RunStatus,
     SentMessage,
     StoredMessage,
     Table,
+    Triage,
+    TriageCase,
+    TriageDecision,
     WaitingCustomer,
 )
 
@@ -95,9 +99,10 @@ class ConversationQuery(Protocol):
     """Read side for browsing conversations (used by the API)."""
 
     def list_conversations(
-        self, filters: ConversationFilter, limit: int, after: Keyset | None
+        self, filters: ConversationFilter, limit: int, after: Keyset | None, after_rank: int | None = None
     ) -> list[ConversationSummary]:
-        """Up to `limit` conversations in `filters.sort` order, strictly after `after`."""
+        """Up to `limit` conversations in `filters.sort` order, strictly after `after`.
+        For sort=priority, `after_rank` is the priority rank of the item `after` points to."""
         ...
 
     def get_conversation(self, conversation_id: int) -> ConversationDetail | None: ...
@@ -131,9 +136,17 @@ class MessageSender(Protocol):
 
 class ReplyStore(Protocol):
     def record_reply(
-        self, conversation_id: int, external_message_id: str, text: str, sent_at: datetime
+        self,
+        conversation_id: int,
+        external_message_id: str,
+        text: str,
+        sent_at: datetime,
+        completes: tuple[str, str] | None = None,
     ) -> StoredMessage:
-        """Store an outgoing reply; the conversation stops being 'waiting'."""
+        """Store an outgoing reply; the conversation stops being 'waiting'. `completes` is the
+        Idempotency-Key (scope, key) to mark completed IN THE SAME TRANSACTION, so a crash can't
+        leave a stored reply with a key stuck "in progress" (ADR 0004). Any proposed reply for the
+        conversation is removed in the same transaction: it has been answered."""
         ...
 
     def get_message(self, message_id: int) -> StoredMessage | None: ...
@@ -143,11 +156,10 @@ class IdempotencyStore(Protocol):
     """Remembers Idempotency-Keys (docs/adr/0004)."""
 
     def claim(self, scope: str, key: str, request_hash: str) -> IdempotencyClaim:
-        """Atomically: NEW if unseen (or expired), REPLAY if done with the same request,
-        MISMATCH if used with a different request, IN_PROGRESS if still running."""
+        """Atomically: NEW if unseen (or completed and expired), REPLAY if done with the same
+        request, MISMATCH if used with a different request, IN_PROGRESS if still running or maybe
+        delivered. An in-progress key never expires by itself: it may have reached the customer."""
         ...
-
-    def complete(self, scope: str, key: str, message_id: int) -> None: ...
 
     def release(self, scope: str, key: str) -> None:
         """Forget a key whose request failed before anything was sent, so it can be retried."""
@@ -204,4 +216,93 @@ class SpreadsheetWriter(Protocol):
 class OptOutRecorder(Protocol):
     def withdraw_marketing(self, message: Message) -> bool:
         """The customer who sent `message` (e.g. "STOP") opts out of offers. True if recorded."""
+        ...
+
+
+# ---------- Triage agent (ADR 0011) ----------
+
+
+class TriageTools(Protocol):
+    """The ONLY things the agent can do: read, about ONE customer. Nothing here sends or changes data."""
+
+    def read_messages(self, conversation_id: int, limit: int) -> str:
+        """Messages of one of this customer's conversations, oldest first, as plain text.
+        Raises InvalidInput for a conversation that isn't this customer's."""
+        ...
+
+    def customer_profile(self) -> str:
+        """Channels, counts and conversations of this customer, as plain text (no contact details)."""
+        ...
+
+
+class TriageAgent(Protocol):
+    name: str  # stored with each triage, e.g. "claude-opus-5-5"
+    paid: bool  # True = every run costs money, so it counts against the daily budget (SEC-4)
+
+    def decide(self, case: TriageCase, tools: TriageTools) -> tuple[TriageDecision, int]:
+        """Decide priority, reason, category and a suggested reply. Returns (decision, steps).
+        Raises AgentUnavailable (can't reach the model) or AgentFailed (no valid decision)."""
+        ...
+
+
+class TriageStore(Protocol):
+    def latest_customer_message_id(self, conversation_id: int) -> int | None: ...
+
+    def save_triage(self, triage: Triage) -> bool:
+        """Store it, replacing an earlier triage, unless the stored one is based on a NEWER
+        customer message (then nothing changes and it returns False)."""
+        ...
+
+    def claim_triage(self, conversation_id: int) -> bool:
+        """Mark it as being triaged; False if another run holds a fresh claim (a few minutes)."""
+        ...
+
+    def release_triage(self, conversation_id: int, failed_on: int | None) -> None:
+        """End the claim. `failed_on` = the customer message the agent failed on: the
+        conversation then waits (1, 2, 4 … minutes, up to a day) unless the customer writes again."""
+        ...
+
+    def get_triage(self, conversation_id: int) -> Triage | None: ...
+
+    def conversations_needing_triage(self, limit: int) -> list[int]:
+        """Waiting conversations without an up-to-date triage, longest waiting first, leaving out
+        those being triaged now or in their wait after a failure."""
+        ...
+
+
+class ProposalStore(Protocol):
+    """Replies proposed by AI assistants, waiting for the owner (review SEC-1)."""
+
+    def save_proposal(self, proposal: ReplyProposal) -> None:
+        """Store it, replacing the conversation's earlier proposal."""
+        ...
+
+    def get_proposal(self, conversation_id: int) -> ReplyProposal | None: ...
+
+    def discard_proposal(self, conversation_id: int) -> bool:
+        """Delete it; False if there was none."""
+        ...
+
+
+class AgentBudget(Protocol):
+    """How many paid agent runs are left today, shared by every process (review SEC-4)."""
+
+    def use_run(self, agent: str, day: date, limit: int) -> bool:
+        """Count one run for (agent, day) if fewer than `limit` were counted; False = budget used up."""
+        ...
+
+
+class FieldCipher(Protocol):
+    """Encrypts personal details at rest and makes blind indexes for exact lookups (ADR 0014)."""
+
+    def encrypt(self, field: str, value: str | None) -> str | None: ...
+
+    def decrypt(self, field: str, value: str | None) -> str | None: ...
+
+    def blind_index(self, kind: str, value: str | None) -> str | None:
+        """A keyed hash of the normalised value ('phone' or 'email'), or None."""
+        ...
+
+    def fingerprint(self, data: str) -> str:
+        """A keyed hash (HMAC) of `data`, for comparing requests without storing their text."""
         ...

@@ -18,7 +18,7 @@ import yaml
 from fastapi import Depends, FastAPI, Header, Path, Query, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from kiakia.bootstrap import Services, api_pool, default_senders, pooled_app
+from kiakia.bootstrap import Services, api_pool, default_agent, default_senders, pooled_app
 from kiakia.config import Settings, load_settings
 from kiakia.domain.errors import InvalidInput, InvalidQuery
 from kiakia.domain.models import (
@@ -36,9 +36,12 @@ from kiakia.domain.models import (
     FeedFilter,
     Period,
 )
-from kiakia.domain.ports import MessageSender
+from kiakia.domain.ports import MessageSender, TriageAgent
+from kiakia.infrastructure.logs import setup_logging
 
 from .errors import install_error_handlers
+from .guard import ApiGuard, load_or_create_token
+from .request_ids import RequestContext
 from .schemas import (
     ConsentRecordIn,
     ConversationDetailOut,
@@ -51,7 +54,9 @@ from .schemas import (
     InboxStatsOut,
     MessageOut,
     MessagePageOut,
+    ProposalOut,
     ReplyIn,
+    TriageOut,
 )
 from .security import SecurityHeaders
 
@@ -93,8 +98,17 @@ def load_contract() -> dict[str, Any]:
     return contract
 
 
-def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | None = None) -> FastAPI:
+def create_app(
+    settings: Settings,
+    senders: Mapping[Channel, MessageSender] | None = None,
+    agent: TriageAgent | None = None,
+    api_token: str | None = None,
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1"),
+) -> FastAPI:
+    """`api_token` defaults to the install's token file (.kiakia/.env, created if missing).
+    Tests pass their own token and add "testserver" to `allowed_hosts`."""
     contract = load_contract()
+    token = api_token if api_token is not None else load_or_create_token()
     # A few database connections kept open and shared by all requests (review finding M4b):
     # opening a new one per request cost ~55 ms each time. Closed when the API stops.
     pool = api_pool(settings)
@@ -109,19 +123,25 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
     api = FastAPI(title="Kiakia API", version=str(contract["info"]["version"]), lifespan=lifespan)
     # The API has no logins yet and holds customer data, so only answer requests addressed to this
     # computer. That blocks "DNS rebinding", where a web page tricks your browser into calling
-    # localhost (review finding M6). "testserver" is the name used by the automated tests.
-    api.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    # localhost (review finding M6).
+    api.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
+    # A per-install token on every /v1 call, and no cross-site requests (review SEC-3, guard.py).
+    origins = frozenset(f"http://{h}:{p}" for h in allowed_hosts for p in (settings.web_port, 8000))
+    api.add_middleware(ApiGuard, token=token, allowed_origins=origins)
     # Added last = runs first, so even a refused Host (400) gets the headers.
     api.add_middleware(SecurityHeaders)
+    # Outermost: every request, refused or not, gets an id and one access log line (ARC-13).
+    api.add_middleware(RequestContext)
     # Build the senders ONCE, so the HTTP client and its rate limiting are shared by all
     # requests instead of being created again for every reply (review finding M5).
     senders = senders if senders is not None else default_senders(settings)
+    agent = agent if agent is not None else default_agent(settings)  # built once, shared (ADR 0011)
     api.openapi = lambda: contract  # type: ignore[method-assign]  # /docs shows OUR contract
     install_error_handlers(api)
 
     def get_services() -> Iterator[Services]:
         # One pooled DB connection per request, always given back afterwards (bootstrap.pooled_app).
-        with pooled_app(pool, settings, senders) as services:
+        with pooled_app(pool, settings, senders, agent) as services:
             yield services
 
     ServicesDep = Annotated[Services, Depends(get_services)]
@@ -132,7 +152,7 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
         status: Literal["all", "waiting", "answered", "resolved"] = "all",
         channel: Channel | None = None,
         q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
-        sort: Literal["recent", "longestWaiting"] = "recent",
+        sort: Literal["recent", "longestWaiting", "priority"] = "recent",
         category: Literal["enquiry", "order", "complaint", "other", "none"] | None = None,
         from_: From = None,
         to: To = None,
@@ -217,6 +237,47 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
         response.headers["Idempotent-Replayed"] = "true" if result.replayed else "false"
         return MessageOut.from_domain(result.message)
 
+    # ---------- Triage agent (ADR 0011) ----------
+
+    @api.get(
+        "/v1/conversations/{conversationId}/triage", response_model=TriageOut, response_model_by_alias=True
+    )
+    def get_triage(services: ServicesDep, conversation_id: ConversationId) -> TriageOut:
+        return TriageOut.from_view(services.get_triage().run(conversation_id))
+
+    @api.post(
+        "/v1/conversations/{conversationId}/triage", response_model=TriageOut, response_model_by_alias=True
+    )
+    def run_triage(conversation_id: ConversationId) -> TriageOut:
+        # Three short steps, not one long one (review ERR-11): the pooled connection is given
+        # back while the agent thinks, so a slow AI call can't use up the API's connections.
+        with pooled_app(pool, settings, senders, agent) as services:
+            use_case = services.triage_conversation()
+            prepared = use_case.prepare(conversation_id)
+        try:
+            decision, steps = use_case.decide(prepared)
+        except BaseException as exc:
+            with pooled_app(pool, settings, senders, agent) as services:
+                services.triage_conversation().fail(prepared, exc)
+            raise
+        with pooled_app(pool, settings, senders, agent) as services:
+            return TriageOut.from_view(services.triage_conversation().save(prepared, decision, steps))
+
+    # ---------- Replies proposed by AI assistants (ADR 0013) ----------
+
+    @api.get(
+        "/v1/conversations/{conversationId}/proposal",
+        response_model=ProposalOut,
+        response_model_by_alias=True,
+    )
+    def get_proposal(services: ServicesDep, conversation_id: ConversationId) -> ProposalOut:
+        return ProposalOut.from_view(services.get_proposal().run(conversation_id))
+
+    @api.delete("/v1/conversations/{conversationId}/proposal", status_code=204)
+    def discard_proposal(services: ServicesDep, conversation_id: ConversationId) -> Response:
+        services.discard_proposal().run(conversation_id)
+        return Response(status_code=204)
+
     # ---------- Customers + consent (ADR 0007) ----------
 
     @api.get("/v1/customers", response_model=CustomerPageOut, response_model_by_alias=True)
@@ -289,6 +350,13 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
     def get_stats(services: ServicesDep, from_: From = None, to: To = None) -> InboxStatsOut:
         return InboxStatsOut.from_domain(services.get_inbox_stats().run(period(from_, to)))
 
+    # live = the process answers (no database call), for "restart it?" checks.
+    # ready = it can do its work (the database answers), for "send it traffic?" checks (ARC-13).
+    @api.get("/health/live", response_model=HealthOut, response_model_by_alias=True)
+    def get_liveness() -> HealthOut:
+        return HealthOut(database="not-checked", demo_mode=settings.demo_mode)
+
+    @api.get("/health/ready", response_model=HealthOut, response_model_by_alias=True)
     @api.get("/health", response_model=HealthOut, response_model_by_alias=True)
     def get_health(services: ServicesDep) -> HealthOut:
         services.check_health()
@@ -298,4 +366,5 @@ def create_app(settings: Settings, senders: Mapping[Channel, MessageSender] | No
 
 
 def create_app_from_env() -> FastAPI:
+    setup_logging()  # redacts customer details from every log line and traceback (SEC-10)
     return create_app(load_settings(require_telegram=False))

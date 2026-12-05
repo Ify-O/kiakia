@@ -183,6 +183,25 @@ class Period:
 class ConversationSort(StrEnum):
     RECENT = "recent"  # most recent message first
     LONGEST_WAITING = "longestWaiting"  # longest-waiting customer first (waiting only)
+    PRIORITY = "priority"  # most important first, then longest waiting (waiting only, ADR 0011)
+
+
+class Priority(StrEnum):
+    """How soon a customer should get a reply, decided by the triage agent (ADR 0011)."""
+
+    URGENT = "urgent"
+    HIGH = "high"
+    NORMAL = "normal"
+    LOW = "low"
+
+    @property
+    def rank(self) -> int:
+        """0 = most important. Conversations without a triage sort after LOW (UNTRIAGED_RANK)."""
+        return _PRIORITY_RANK[self]
+
+
+_PRIORITY_RANK = {Priority.URGENT: 0, Priority.HIGH: 1, Priority.NORMAL: 2, Priority.LOW: 3}
+UNTRIAGED_RANK = 4
 
 
 @dataclass(frozen=True)
@@ -214,6 +233,11 @@ class ConversationSummary:
     resolved_at: datetime | None = None
     contact_details_consent: ConsentStatus = ConsentStatus.UNKNOWN
     contact_marketing_consent: ConsentStatus = ConsentStatus.UNKNOWN
+    priority: Priority | None = None  # only while waiting with an up-to-date triage (ADR 0011)
+
+    @property
+    def priority_rank(self) -> int:
+        return self.priority.rank if self.priority is not None else UNTRIAGED_RANK
 
 
 @dataclass(frozen=True)
@@ -428,3 +452,63 @@ class ErasureSummary:
     channels: list[Channel]
     conversations: int
     messages: int
+
+
+# ---------- Triage agent (ADR 0011) ----------
+
+
+@dataclass(frozen=True)
+class TriageCase:
+    """What the agent is told up front about one waiting conversation (no contact details)."""
+
+    conversation_id: int
+    channel: Channel
+    customer_name: str  # the display name on their platform, to greet them
+    waiting_since: datetime
+    unanswered_count: int
+    last_message_preview: str | None
+    now: datetime
+    business_context: str = ""  # what the business sells, its rules (BUSINESS_CONTEXT)
+
+
+@dataclass(frozen=True)
+class TriageDecision:
+    """What the agent decided. A suggestion only: nothing is sent or changed by it."""
+
+    priority: Priority
+    reason: str
+    category: Category
+    suggested_reply: str
+
+
+@dataclass(frozen=True)
+class Triage:
+    """A stored decision, plus the newest customer message it was based on."""
+
+    conversation_id: int
+    based_on_message_id: int
+    decision: TriageDecision
+    agent: str  # e.g. "claude-opus-5-5" or "demo"
+    steps: int  # how many model turns the agent loop took
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class TriageView:
+    triage: Triage
+    up_to_date: bool  # False once the customer wrote again or the conversation isn't waiting
+
+
+# ---------- Reply proposals from AI assistants (ADR 0013, review SEC-1) ----------
+
+
+@dataclass(frozen=True)
+class ReplyProposal:
+    """A reply an AI assistant suggested through MCP. It is NOT sent: the owner sees it in Kiakia,
+    edits it if needed and presses Send there. One per conversation; a newer one replaces it, and
+    any reply sent to the conversation removes it."""
+
+    conversation_id: int
+    text: str
+    source: str  # e.g. "mcp" (who proposed it)
+    created_at: datetime

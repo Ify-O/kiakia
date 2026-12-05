@@ -23,13 +23,13 @@ from kiakia.domain.models import (
 )
 from kiakia.domain.ports import ConversationQuery, ConversationUpdater, Keyset
 
-from .pagination import decode_cursor, encode_cursor
+from .pagination import decode_cursor, decode_ranked_cursor, encode_cursor
 
 
 def _conversation_key(c: ConversationSummary, sort: ConversationSort) -> Keyset:
-    if sort is ConversationSort.LONGEST_WAITING:
-        if c.waiting_since is None:  # only waiting conversations are in this list
-            raise ValueError("longestWaiting list returned a conversation that isn't waiting")
+    if sort in (ConversationSort.LONGEST_WAITING, ConversationSort.PRIORITY):
+        if c.waiting_since is None:  # only waiting conversations are in these lists
+            raise ValueError(f"{sort.value} list returned a conversation that isn't waiting")
         return c.waiting_since, c.id
     return c.last_message_at, c.id
 
@@ -42,12 +42,22 @@ class ListConversations:
         self, filters: ConversationFilter, limit: int, cursor: str | None = None
     ) -> Page[ConversationSummary]:
         scope = f"conversations:{filters.sort.value}"
-        after = decode_cursor(cursor, scope) if cursor else None
-        items = self.query.list_conversations(filters, limit + 1, after)
+        by_priority = filters.sort is ConversationSort.PRIORITY
+        after, after_rank = None, None
+        if cursor:
+            after, after_rank = decode_ranked_cursor(cursor, scope, ranked=by_priority)
+        if by_priority:
+            items = self.query.list_conversations(filters, limit + 1, after, after_rank=after_rank)
+        else:
+            items = self.query.list_conversations(filters, limit + 1, after)
         if len(items) <= limit:
             return Page(items=items, next_cursor=None)
         shown = items[:limit]
-        return Page(items=shown, next_cursor=encode_cursor(scope, _conversation_key(shown[-1], filters.sort)))
+        last = shown[-1]
+        rank = last.priority_rank if by_priority else None
+        return Page(
+            items=shown, next_cursor=encode_cursor(scope, _conversation_key(last, filters.sort), rank)
+        )
 
 
 class GetConversation:

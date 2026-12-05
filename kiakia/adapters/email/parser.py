@@ -144,8 +144,19 @@ def _sender(msg: EmailMessage) -> Sender:
     address = address.strip().lower()
     if not is_address(address):
         raise BadEmail("From is not a valid email address")
-    display = _clean(name.replace("\n", " ")) or address
+    display = _clean(name.replace("\n", " "))
+    if not display or is_address(display.lower()):
+        # No real name: show a pseudonym, never the address itself (review SEC-6). The display
+        # name goes to AI assistants and the triage agent, which must not get contact details,
+        # and it would outlive a withdrawal of consent to keep details (ADR 0009, 0011).
+        display = masked_address(address)
     return Sender(external_id=address, display_name=display[:200], username=None)
+
+
+def masked_address(address: str) -> str:
+    """ "bayo@example.com" -> "b•••@example.com": recognisable to the owner, useless to a scraper."""
+    local, _, domain = address.partition("@")
+    return f"{local[:1]}•••@{domain}"
 
 
 def _body_text(msg: EmailMessage) -> str | None:

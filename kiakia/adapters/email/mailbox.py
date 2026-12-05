@@ -47,15 +47,18 @@ class Mailbox(Protocol):
 
 
 @contextmanager
-def imap_errors(action: str) -> Iterator[None]:
+def imap_errors(action: str, permanent: bool = False) -> Iterator[None]:
+    """Only a refused sign-in (`permanent=True`) stops the watcher. Any other refusal, such as a
+    busy server or a mailbox that is briefly locked, is retried later (review ERR-10)."""
     try:
         yield
     except imaplib.IMAP4.abort as exc:  # the connection broke: try again later
         raise SourceUnavailable(f"email: connection lost while trying to {action}") from exc
     except imaplib.IMAP4.error as exc:
-        raise SourceRejectedRequest(
-            f"email: the mail server refused to {action} ({_first_line(exc)})"
-        ) from exc
+        message = f"email: the mail server refused to {action} ({_first_line(exc)})"
+        if permanent:
+            raise SourceRejectedRequest(message) from exc
+        raise SourceUnavailable(message) from exc
     except (OSError, ssl.SSLError, TimeoutError) as exc:
         raise SourceUnavailable(f"email: could not {action} ({type(exc).__name__})") from exc
 
@@ -90,7 +93,7 @@ class ImapMailbox:
                 host, port, ssl_context=ssl.create_default_context(), timeout=timeout
             )
         try:
-            with imap_errors("sign in (check EMAIL_ADDRESS and EMAIL_APP_PASSWORD)"):
+            with imap_errors("sign in (check EMAIL_ADDRESS and EMAIL_APP_PASSWORD)", permanent=True):
                 _ok(*self._imap.login(address, password), "login")
             with imap_errors("open the inbox"):
                 _ok(*self._imap.select("INBOX", readonly=True), "select")

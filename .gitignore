@@ -1,5 +1,6 @@
 # Secrets: never commit these
 .env
+.kiakia/
 *.pem
 
 # Python

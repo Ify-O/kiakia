@@ -183,12 +183,10 @@ def test_idempotency_claim_lifecycle(conn):
 
     store = PostgresStore(conn)
     store.save_messages([msg("9001", 1, 0, ADA)])
-    reply = store.record_reply(_conversation_id(conn, "9001"), "500", "hi", T0)
-
     assert store.claim("replies", "k1", "hash-a").outcome is ClaimOutcome.NEW
     assert store.claim("replies", "k1", "hash-a").outcome is ClaimOutcome.IN_PROGRESS
     assert store.claim("replies", "k1", "hash-b").outcome is ClaimOutcome.MISMATCH
-    store.complete("replies", "k1", reply.id)
+    reply = store.record_reply(_conversation_id(conn, "9001"), "500", "hi", T0, completes=("replies", "k1"))
     replay = store.claim("replies", "k1", "hash-a")
     assert replay.outcome is ClaimOutcome.REPLAY and replay.message_id == reply.id
     assert store.claim("other-scope", "k1", "hash-a").outcome is ClaimOutcome.NEW  # keys are per scope
@@ -203,14 +201,81 @@ def test_released_key_can_be_claimed_again(conn):
     assert store.claim("replies", "k2", "h").outcome is ClaimOutcome.NEW
 
 
-def test_expired_key_can_be_reused(conn):
+def _age_keys(conn, hours=25):
+    with conn.cursor() as cur:
+        cur.execute("UPDATE idempotency_keys SET created_at = now() - make_interval(hours => %s)", (hours,))
+
+
+def test_expired_completed_key_can_be_reused(conn):
     from kiakia.domain.models import ClaimOutcome
 
     store = PostgresStore(conn)
+    store.save_messages([msg("9001", 1, 0, ADA)])
     store.claim("replies", "k3", "old-request")
-    with conn.cursor() as cur:
-        cur.execute("UPDATE idempotency_keys SET created_at = now() - interval '25 hours' WHERE key = 'k3'")
+    store.record_reply(_conversation_id(conn, "9001"), "500", "hi", T0, completes=("replies", "k3"))
+    _age_keys(conn)
     assert store.claim("replies", "k3", "new-request").outcome is ClaimOutcome.NEW
+
+
+def test_maybe_delivered_key_never_expires(conn):
+    """Review ERR-5: an in-progress key may have reached the customer, so time alone never frees it."""
+    from kiakia.domain.models import ClaimOutcome
+
+    store = PostgresStore(conn)
+    store.claim("replies", "k4", "request")
+    _age_keys(conn, hours=24 * 30)
+    assert store.claim("replies", "k4", "request").outcome is ClaimOutcome.IN_PROGRESS
+
+
+def test_any_claim_sweeps_old_completed_keys(conn):
+    """Random UI keys are never reused, so old completed keys are swept by every claim."""
+    store = PostgresStore(conn)
+    store.save_messages([msg("9001", 1, 0, ADA)])
+    cid = _conversation_id(conn, "9001")
+    store.claim("replies", "old-done", "h")
+    store.record_reply(cid, "500", "a", T0, completes=("replies", "old-done"))
+    store.claim("replies", "old-pending", "h")
+    _age_keys(conn)
+    store.claim("replies", "brand-new", "h")
+    with conn.cursor() as cur:
+        cur.execute("SELECT key FROM idempotency_keys ORDER BY key")
+        assert [r[0] for r in cur.fetchall()] == ["brand-new", "old-pending"]
+
+
+def test_reply_and_key_are_saved_together_or_not_at_all(conn):
+    """Review ERR-6: completing a key that isn't in progress rolls the reply back too."""
+    from kiakia.domain.errors import IdempotencyConflict
+
+    store = PostgresStore(conn)
+    store.save_messages([msg("9001", 1, 0, ADA)])
+    cid = _conversation_id(conn, "9001")
+    with pytest.raises(IdempotencyConflict):
+        store.record_reply(cid, "500", "never claimed", T0, completes=("replies", "nope"))
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM messages WHERE direction = 'out'")
+        assert cur.fetchone()[0] == 0
+
+
+def test_proposals_are_replaced_cleared_by_a_reply_and_forgotten(conn):
+    """ADR 0013 / SEC-1: one proposal per chat; any reply sent removes it; forget removes it."""
+    from kiakia.domain.models import ReplyProposal
+
+    store = PostgresStore(conn)
+    store.save_messages([msg("9001", 1, 0, ADA)])
+    cid = _conversation_id(conn, "9001")
+    store.save_proposal(ReplyProposal(cid, "first", "mcp", T0))
+    store.save_proposal(ReplyProposal(cid, "second", "mcp", T0))
+    assert store.get_proposal(cid) == ReplyProposal(cid, "second", "mcp", T0)
+    store.record_reply(cid, "500", "sent by the owner", T0)
+    assert store.get_proposal(cid) is None
+    assert store.discard_proposal(cid) is False
+
+    store.save_proposal(ReplyProposal(cid, "again", "mcp", T0))
+    contact = store.get_conversation(cid).summary.contact_id
+    store.forget_customer(contact)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM reply_proposals")
+        assert cur.fetchone()[0] == 0
 
 
 # ---------- ADR 0006: resolved status, filters, feed, stats ----------

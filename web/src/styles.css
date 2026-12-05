@@ -125,6 +125,20 @@
   .when.g { color: var(--green-text); } .when.a { color: var(--amber-text); } .when.r { color: var(--red); font-weight: 600; } .when.done { color: var(--muted); }
   .side { text-align: right; font-size: 12px; color: var(--muted); }
   .badge { display: inline-block; background: var(--red); color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; }
+  /* Triage agent (ADR 0011) */
+  .prio { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 6px; padding: 0 6px; border: 1px solid var(--line); }
+  .prio.urgent { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) 10%, var(--surface)); }
+  .prio.high { color: var(--amber-text); border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); }
+  .prio.normal { color: var(--muted); }
+  .prio.low { color: var(--muted); opacity: .8; }
+  .triage { margin: 0 14px 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+  .triage.collapsed { padding: 4px 12px; }
+  .triage-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .triage-head .reason { color: var(--muted); flex: 1 1 200px; }
+  .triage .suggested { white-space: pre-wrap; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); max-height: 160px; overflow-y: auto; }
+  .triage-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .triage-actions .hint { margin-left: auto; }
+  .linkish { border: 0; background: none; color: var(--muted); padding: 0; text-decoration: underline; cursor: pointer; }
   .catTag { display: inline-block; font-size: 11px; border-radius: 6px; padding: 0 6px; background: var(--surface-2); border: 1px solid var(--line); margin-top: 3px; }
   .skel { height: 58px; margin: 8px 12px; border-radius: 10px;
     background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%); background-size: 400% 100%; animation: shimmer 1.4s infinite; }
@@ -255,3 +269,34 @@
     border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
   .export-menu p { margin: 0; }
   .export-menu .btn { text-align: left; }
+
+  /* Kia, the desktop assistant (/#kia): a narrow chat window */
+  .kia { display: flex; flex-direction: column; height: 100vh; max-width: 640px; margin: 0 auto; }
+  .kia-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .kia-head img { border-radius: 12px; }
+  .kia-head div:not(.spacer) { display: flex; flex-direction: column; line-height: 1.2; }
+  .kia-head span { color: var(--muted); font-size: 13px; }
+  .kia-head a.btn { text-decoration: none; }
+  .kia-chat { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .kia-line { display: flex; gap: 8px; align-items: flex-end; max-width: 88%; }
+  .kia-line img { border-radius: 8px; flex: none; }
+  .kia-line p { margin: 0; padding: 8px 12px; border-radius: 14px; white-space: pre-line; background: var(--bubble-in); box-shadow: var(--shadow); }
+  .kia-line.bot p { border-bottom-left-radius: 4px; }
+  .kia-line.me { align-self: flex-end; }
+  .kia-line.me p { background: var(--bubble-out); border-bottom-right-radius: 4px; }
+  .kia-case { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px; box-shadow: var(--shadow); }
+  .kia-case-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .kia-case .muted, .kia-case label { color: var(--muted); font-size: 13px; }
+  .kia-msgs { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--surface-2); border-radius: 10px; }
+  .kia-msgs p { margin: 0; padding: 6px 10px; border-radius: 10px; max-width: 85%; background: var(--bubble-in); white-space: pre-line; }
+  .kia-msgs p.out { align-self: flex-end; background: var(--bubble-out); opacity: .8; }
+  .kia-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+  .kia-why { margin: 10px 0 8px; font-size: 14px; }
+  .kia-suggest { margin: 0 0 10px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px dashed var(--line); }
+  .kia-suggest p { white-space: pre-wrap; margin: 4px 0 8px; }
+  .draft-warn { margin: 6px 0; padding: 6px 10px; border-radius: 8px; font-size: 13px; background: #fff4d6; color: #6b4a00; border: 1px solid #f2c94c; }
+  .triage.proposal { border-style: dashed; }
+  .kia-case textarea { width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); resize: vertical; }
+  .kia-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .kia-ask { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+  .kia-ask input { flex: 1; padding: 9px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); }
