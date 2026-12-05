@@ -18,5 +18,6 @@ changed first, and an ADR explains why.**
 | [0008](0008-demo-mode.md) | Demo mode: own database, fake customers, offline delivery, clearly labelled | Accepted |
 | [0009](0009-customer-rights-and-export.md) | Customer rights (withdraw, forget) and a consented CSV/Excel export for ads | Accepted |
 | [0010](0010-email-channel.md) | Email as the second live channel: IMAP in, SMTP out, only new mail, robots ignored | Accepted |
+| [0012](0012-pr-review-agent.md) | A PR review agent in CI: Claude reviews every PR, fixed rules gate the merge | Accepted |
 
 Template: Status · Context · Decision · Consequences.

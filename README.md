@@ -52,6 +52,41 @@ Details and the security choices: [docs/adr/0010-email-channel.md](docs/adr/0010
 Only mail that arrives **after** the first connection is imported (your old mail is never read),
 the inbox is opened read-only, and newsletters, auto-replies and no-reply senders are ignored.
 
+## PR review agent (ADR 0012)
+
+Every pull request to `main` is reviewed by Claude in GitHub Actions
+([.github/workflows/pr-review.yml](.github/workflows/pr-review.yml)), against our own rules:
+correctness, security, Clean Architecture layers, migrations, `openapi.yaml` and UI types in sync,
+tests, and personal data (NDPA). Why and how: [docs/adr/0012-pr-review-agent.md](docs/adr/0012-pr-review-agent.md).
+
+**What you see on the PR:** a review with a verdict (approved or changes requested), a checklist,
+and findings marked 🔴 blocking, 🟠 should fix or ⚪ nit, with inline comments on the code.
+
+**When it merges (squash):** the verdict is approve, nothing is blocking, `ci.yml` has passed, the
+PR is from this repository (never a fork), it is not a draft, it has no `do-not-merge` or
+`skip-auto-merge` label, and it doesn't change `.github/workflows/` or `.github/pr-review/`
+(you merge those yourself). If GitHub auto-merge is turned on, it uses that, so branch protection
+has the final say.
+
+**Turning it off:**
+
+| To stop... | Do this |
+|---|---|
+| one PR from being merged | add the label `do-not-merge` (or `skip-auto-merge`) |
+| all automatic merges, keep reviews | repository variable `PR_AUTO_MERGE` = `off` |
+| the whole agent | repository variable `PR_REVIEW_AGENT` = `off`, or disable "PR review agent" in the Actions tab |
+
+Variables live in *Settings → Secrets and variables → Actions → Variables*.
+
+**What it needs:**
+- Secret `ANTHROPIC_API_KEY` (*Settings → Secrets and variables → Actions*). Without it the
+  workflow only prints a warning.
+- Permissions are set in the workflow, least privilege: the Claude job can only **read**; the
+  gate job has `contents: write` (merge) and `pull-requests: write` (review and comments), plus
+  read-only `checks`/`statuses` to see CI.
+- Optional: `PR_REVIEW_MODEL` variable (default `claude-opus-5-5`); "Allow auto-merge" in the
+  repository settings and branch protection on `main` requiring `test` and `web`.
+
 ## Week 1: Telegram importer
 
 ### Which API and why
