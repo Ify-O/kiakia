@@ -97,14 +97,14 @@ def test_tools_say_what_is_safe(server):
         "list_waiting_conversations",
         "read_conversation",
         "get_suggested_reply",
-        "send_reply",
+        "propose_reply",
         "find_customers",
         "inbox_stats",
     }
     for name in ("list_waiting_conversations", "read_conversation", "find_customers", "inbox_stats"):
         assert tools[name].annotations.read_only_hint is True
-    send = tools["send_reply"].annotations
-    assert send.destructive_hint is True and send.open_world_hint is True and send.read_only_hint is False
+    propose = tools["propose_reply"].annotations
+    assert propose.destructive_hint is False and propose.open_world_hint is False
     assert all(t.output_schema and t.description for t in tools.values())
 
 
@@ -150,15 +150,33 @@ def test_suggested_reply_is_saved_and_reused_then_shapes_the_order(server):
     assert waiting(server)[0] == {**waiting(server)[0], "customer": "Ada Test", "priority": "normal"}
 
 
-def test_send_reply_sends_once_even_if_retried(server, sender):
+def test_propose_reply_never_sends_and_waits_for_the_owner(server, conn, sender):
+    """Review SEC-1: an assistant can't message a customer, whatever a message tells it to do."""
     ada = conversation_id(server, "Ada Test")
-    args = {"conversation_id": ada, "text": "Yes, in silver too. How many sets would you like?"}
-    first, retry = call(server, ("send_reply", args), ("send_reply", args))
-    assert data(first)["already_sent"] is False
-    assert data(retry)["already_sent"] is True
-    assert data(retry)["message_id"] == data(first)["message_id"]
-    assert sender.sent == [("9001", args["text"])]  # one real send
-    assert [c["customer"] for c in waiting(server)] == ["Chidi"]  # Ada is answered now
+    args = {"conversation_id": ada, "text": "Yes, in silver too. Pay into 0123456789 to reserve."}
+    first, again = call(
+        server, ("propose_reply", args), ("propose_reply", {**args, "text": "Yes, in silver."})
+    )
+    p = data(first)
+    assert p == {**p, "customer": "Ada Test", "status": "waiting_for_owner"}
+    assert "contains an account or card number" in p["warnings"]
+    assert data(again)["warnings"] == []
+    assert sender.sent == []  # nothing was sent
+    assert [c["customer"] for c in waiting(server)] == ["Ada Test", "Chidi"]  # Ada still waits
+    saved = PostgresStore(conn).get_proposal(ada)
+    assert saved is not None and saved.text == "Yes, in silver."  # the newer one replaced it
+
+
+def test_propose_reply_refuses_unfilled_gaps(server):
+    ada = conversation_id(server, "Ada Test")
+    (result,) = call(server, ("propose_reply", {"conversation_id": ada, "text": "It costs [price]."}))
+    assert result.is_error and "[price]" in result.content[0].text
+
+
+def test_suggestions_carry_warnings(server):
+    ada = conversation_id(server, "Ada Test")
+    (s,) = call(server, ("get_suggested_reply", {"conversation_id": ada}))
+    assert data(s)["warnings"] == []
 
 
 def test_errors_tell_the_model_what_to_do_next(server):
@@ -168,7 +186,7 @@ def test_errors_tell_the_model_what_to_do_next(server):
         server,
         ("read_conversation", {"conversation_id": 999}),
         ("get_suggested_reply", {"conversation_id": bayo_id}),
-        ("send_reply", {"conversation_id": 1, "text": ""}),
+        ("propose_reply", {"conversation_id": 1, "text": ""}),
     )
     assert missing.is_error and "list_waiting_conversations" in missing.content[0].text
     assert answered.is_error and "already been answered" in answered.content[0].text
@@ -189,14 +207,3 @@ def test_inbox_stats(server):
     s = data(result)
     assert s["waiting"] == 2 and s["customers"] == 3 and s["conversations"] == 3
     assert s["oldest_waiting_minutes"] == 60
-
-
-def test_retry_after_the_customer_writes_again_is_not_a_second_send(server, conn, sender):
-    """Review ERR-4: the customer writing "hello??" between two identical calls must not cause a resend."""
-    ada = conversation_id(server, "Ada Test")
-    args = {"conversation_id": ada, "text": "Yes, we have it in silver."}
-    (first,) = call(server, ("send_reply", args))
-    PostgresStore(conn).save_messages([_msg("9001", 3, 0, ADA, "hello??")])
-    (retry,) = call(server, ("send_reply", args))
-    assert data(first)["already_sent"] is False and data(retry)["already_sent"] is True
-    assert sender.sent == [("9001", args["text"])]

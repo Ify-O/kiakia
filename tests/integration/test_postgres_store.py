@@ -256,6 +256,28 @@ def test_reply_and_key_are_saved_together_or_not_at_all(conn):
         assert cur.fetchone()[0] == 0
 
 
+def test_proposals_are_replaced_cleared_by_a_reply_and_forgotten(conn):
+    """ADR 0013 / SEC-1: one proposal per chat; any reply sent removes it; forget removes it."""
+    from kiakia.domain.models import ReplyProposal
+
+    store = PostgresStore(conn)
+    store.save_messages([msg("9001", 1, 0, ADA)])
+    cid = _conversation_id(conn, "9001")
+    store.save_proposal(ReplyProposal(cid, "first", "mcp", T0))
+    store.save_proposal(ReplyProposal(cid, "second", "mcp", T0))
+    assert store.get_proposal(cid) == ReplyProposal(cid, "second", "mcp", T0)
+    store.record_reply(cid, "500", "sent by the owner", T0)
+    assert store.get_proposal(cid) is None
+    assert store.discard_proposal(cid) is False
+
+    store.save_proposal(ReplyProposal(cid, "again", "mcp", T0))
+    contact = store.get_conversation(cid).summary.contact_id
+    store.forget_customer(contact)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM reply_proposals")
+        assert cur.fetchone()[0] == 0
+
+
 # ---------- ADR 0006: resolved status, filters, feed, stats ----------
 
 

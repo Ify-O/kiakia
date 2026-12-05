@@ -40,6 +40,7 @@ from kiakia.application.conversations import (
 from kiakia.application.customers import GetCustomer, ListCustomers, RecordConsent
 from kiakia.application.import_messages import ImportMessages
 from kiakia.application.privacy import ExportCustomers, ForgetCustomer
+from kiakia.application.proposals import DiscardProposal, GetProposal, ProposeReply
 from kiakia.application.replies import SendReply
 from kiakia.application.stats import GetInboxStats
 from kiakia.application.triage import GetTriage, TriageConversation, TriageWaiting
@@ -96,6 +97,15 @@ class Services:
 
     def send_reply(self) -> SendReply:
         return SendReply(conversations=self.store, replies=self.store, keys=self.store, senders=self.senders)
+
+    def propose_reply(self) -> ProposeReply:
+        return ProposeReply(self.store, self.store)
+
+    def get_proposal(self) -> GetProposal:
+        return GetProposal(self.store)
+
+    def discard_proposal(self) -> DiscardProposal:
+        return DiscardProposal(self.store)
 
     def list_customers(self) -> ListCustomers:
         return ListCustomers(self.store)

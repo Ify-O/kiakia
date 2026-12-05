@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, ApiProblem, isOutage, unwrap, type Conversation, type Message, type Triage } from "../api/client";
 import { celebrate } from "../components/common";
+import { DraftWarnings } from "../components/DraftWarnings";
+import { ProposalCard } from "../components/ProposalCard";
 import { usePolling } from "../hooks/usePolling";
 import { duration, percent, plural, since } from "../lib/format";
 import { PLATFORMS, PlatformIcon, PRIORITY_LABEL, previewText } from "../lib/platforms";
@@ -10,10 +12,12 @@ import { DraftStore, GAP, newKey, sendOutcome } from "../lib/replies";
  * Kia: the desktop assistant (opened by the Kia app on the Desktop, at /#kia).
  *
  * She walks the owner through every waiting customer, most important first: what they said, why
- * it matters, and a draft reply from the triage agent (ADR 0011). The owner edits the draft and
- * presses Send; Kia never sends by herself, and refuses to send a reply that still has a [gap].
- * Same API as the inbox, same idempotent replies and error rules (ADR 0004, lib/replies.ts). Free and offline: she understands a
- * few plain commands, not free conversation (that would need a paid AI key).
+ * it matters, and a suggested reply from the triage agent (ADR 0011), or one proposed by an AI
+ * assistant (ADR 0013). Suggestions are shown NEXT TO the reply box, with warnings, and only go
+ * in it when the owner presses "Use this" (review SEC-2: an injected draft shouldn't be one
+ * keystroke from sending). Kia never sends by herself; the server refuses a reply with a [gap].
+ * Same API as the inbox, same idempotent replies and error rules (ADR 0004, lib/replies.ts).
+ * Free and offline: she understands a few plain commands, not free conversation.
  */
 
 type Line = { id: number; who: "kia" | "me"; text: string };
@@ -142,11 +146,10 @@ export function Kia() {
         }).then(unwrap),
         loadTriage(conv.id),
       ]);
-      const saved = drafts.current.open(conv.id, triage?.suggestedReply ?? "");
-      const text = saved.text || (triage?.suggestedReply ?? "");
+      const saved = drafts.current.open(conv.id); // the owner's own text only: suggestions stay beside it
       currentId.current = conv.id;
       setCurrent({ conv, messages: [...msgs.data].reverse(), triage, key: saved.key, locked: saved.locked });
-      setDraft(text);
+      setDraft(saved.text);
       if (saved.locked) say(`⚠ ${conv.contact.displayName}: ${LOCKED}`);
       window.setTimeout(() => box.current?.focus(), 50);
     } catch {
@@ -211,6 +214,12 @@ export function Kia() {
     if (id !== null && saved) drafts.current.set(id, { ...saved, text });
   }
 
+  /** Copy a suggestion into the reply box: the owner then reads it, fills any [gap] and sends. */
+  function adopt(text: string) {
+    updateDraft(text);
+    window.setTimeout(() => box.current?.focus(), 0);
+  }
+
   /** The owner checked the chat: the reply didn't arrive. Only now may it get a new key. */
   function sendAsNew() {
     if (!current) return;
@@ -230,7 +239,6 @@ export function Kia() {
         params: { path: { conversationId: id } },
       }));
       setCurrent((c) => (c?.conv.id === id ? { ...c, triage: fresh } : c));
-      if (currentId.current === id) updateDraft(fresh.suggestedReply);
     } catch (err) {
       say(err instanceof ApiProblem ? `I couldn't make a new suggestion: ${err.message}` : "I couldn't reach Kiakia.");
     } finally {
@@ -357,8 +365,17 @@ export function Kia() {
             <p className="kia-why">
               💡 {current.triage ? current.triage.reason : "I couldn't draft a reply this time, so please write one."}
             </p>
+            {current.triage && (
+              <div className="kia-suggest">
+                <span className="muted">My suggestion</span>
+                <p>{current.triage.suggestedReply}</p>
+                <DraftWarnings warnings={current.triage.warnings} />
+                <button type="button" className="btn" onClick={() => adopt(current.triage!.suggestedReply)}>✎ Use this</button>
+              </div>
+            )}
+            <ProposalCard conversationId={current.conv.id} onUse={adopt} />
             <form onSubmit={(e) => void send(e)}>
-              <label htmlFor="kia-draft" className="muted">My suggestion: edit it, then send</label>
+              <label htmlFor="kia-draft" className="muted">Your reply</label>
               <textarea id="kia-draft" ref={box} value={draft} rows={4} maxLength={MAX}
                 onChange={(e) => updateDraft(e.target.value)} onKeyDown={onDraftKey} />
               {gap && <p className="hint">✎ Fill in <b>{gap[0]}</b> before sending.</p>}

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from kiakia.application.replies import SCOPE, SendReply, content_key, request_fingerprint
+from kiakia.application.replies import SCOPE, SendReply, request_fingerprint
 from kiakia.domain.errors import (
     ChannelNotSupported,
     DeliveryUnknown,
@@ -222,17 +222,10 @@ def test_failed_release_keeps_the_original_error():
     assert store.keys[(SCOPE, KEY)]["status"] == "in_progress"
 
 
-def test_content_key_depends_only_on_conversation_and_text():
-    """Review ERR-4: nothing that changes during a retry (like a new customer message) is in the key."""
-    assert content_key(1, "Hi Ada") == content_key(1, "  Hi Ada \n")
-    assert content_key(1, "Hi Ada") != content_key(2, "Hi Ada")
-    assert content_key(1, "Hi Ada") != content_key(1, "Hi Ada!")
-    key = content_key(1, "x" * 5000)
-    assert 8 <= len(key) <= 255 and key.replace("-", "").isalnum()  # the API's key rules
-
-
-def test_content_key_retry_is_replayed_not_resent():
-    use_case, _, sender = make()
-    first = use_case.run(1, "Your order ships Monday", content_key(1, "Your order ships Monday"))
-    again = use_case.run(1, "Your order ships Monday ", content_key(1, "Your order ships Monday "))
-    assert len(sender.sent) == 1 and again.replayed and again.message == first.message
+def test_a_reply_with_a_gap_left_is_never_sent():
+    """Review ARC-4: the [gap] rule is the server's, so the inbox, Kia and MCP all obey it."""
+    store = FakeStore()
+    use_case, _, sender = make(store)
+    with pytest.raises(InvalidInput, match=r"\[price\]") as exc:
+        use_case.run(1, "The bag is [price]. Shall I reserve it?", KEY)
+    assert exc.value.field == "text" and store.keys == {} and sender.sent == []

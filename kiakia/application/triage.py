@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
+from kiakia.domain.drafts import MAX_LENGTH, untrusted
 from kiakia.domain.errors import AgentFailed, AgentUnavailable, InvalidInput, NotFound, NothingToTriage
 from kiakia.domain.models import (
     ConversationStatus,
@@ -25,8 +26,6 @@ from kiakia.domain.models import (
     TriageView,
 )
 from kiakia.domain.ports import ConversationQuery, CustomerStore, TriageAgent, TriageStore
-
-from .replies import MAX_LENGTH
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +45,8 @@ def _message_line(m: StoredMessage) -> str:
         text = text[:MAX_MESSAGE_CHARS] + " […cut]"
     if m.has_media:
         text = f"[{m.kind.value}] {text}".strip()
-    return f"[{_when(m.sent_at)}] {who}: {text or '[empty]'}"
+    text = text or "[empty]"
+    return f"[{_when(m.sent_at)}] {who}: {untrusted(text) if m.direction is Direction.IN else text}"
 
 
 class CustomerTools:
@@ -76,7 +76,7 @@ class CustomerTools:
         c = detail.customer
         # Deliberately NOT included: full name, phone, email (ADR 0011 privacy).
         lines = [
-            f"Name on their profile: {c.display_name}",
+            f"Name on their profile: {untrusted(c.display_name)}",
             f"Channels: {', '.join(ch.channel.value for ch in c.channels)}",
             f"First contact: {_when(c.first_contact_at)}",
             f"Conversations: {c.conversation_count}; orders recorded: {c.order_count}",

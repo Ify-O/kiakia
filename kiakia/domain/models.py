@@ -497,3 +497,18 @@ class Triage:
 class TriageView:
     triage: Triage
     up_to_date: bool  # False once the customer wrote again or the conversation isn't waiting
+
+
+# ---------- Reply proposals from AI assistants (ADR 0013, review SEC-1) ----------
+
+
+@dataclass(frozen=True)
+class ReplyProposal:
+    """A reply an AI assistant suggested through MCP. It is NOT sent: the owner sees it in Kiakia,
+    edits it if needed and presses Send there. One per conversation; a newer one replaces it, and
+    any reply sent to the conversation removes it."""
+
+    conversation_id: int
+    text: str
+    source: str  # e.g. "mcp" (who proposed it)
+    created_at: datetime

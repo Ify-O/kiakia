@@ -19,6 +19,6 @@ changed first, and an ADR explains why.**
 | [0009](0009-customer-rights-and-export.md) | Customer rights (withdraw, forget) and a consented CSV/Excel export for ads | Accepted |
 | [0010](0010-email-channel.md) | Email as the second live channel: IMAP in, SMTP out, only new mail, robots ignored | Accepted |
 | [0011](0011-triage-agent.md) | Triage agent: priority + suggested reply from Claude, read-only tools, a person always sends | Accepted |
-| [0013](0013-mcp-server.md) | MCP server: six tools for AI assistants over local stdio, a person approves every send | Accepted |
+| [0013](0013-mcp-server.md) | MCP server: six tools for AI assistants over local stdio; assistants propose, only a person sends | Accepted (revised) |
 
 Template: Status · Context · Decision · Consequences.

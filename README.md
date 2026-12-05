@@ -62,8 +62,9 @@ Details, privacy and safety: [docs/adr/0011-triage-agent.md](docs/adr/0011-triag
 <img src="web/public/kia.svg" alt="Kia" width="72" align="right" />
 
 Kia is a desktop app with her own icon. She walks you through every waiting customer, most important
-first: what they said, why it matters, and a draft reply. Edit it and press **Send** (⌘↵), or **Skip**.
-She never sends by herself, and she won't send a reply that still has a `[gap]` like `[price]`.
+first: what they said, why it matters, and a suggested reply next to the box. Press **Use this**, edit
+it and press **Send** (⌘↵), or **Skip**. She never sends by herself, and Kiakia refuses a reply that
+still has a `[gap]` like `[price]`. Replies your AI assistant proposed (MCP) show up here too.
 Type to her: *"who's waiting"*, *"numbers"*, *"next"*, *"back"*, or a customer's name.
 She tells you (🔔) when someone new writes. Free and offline: she uses the triage agent's drafts
 (ADR 0011), not a chat AI.
@@ -87,7 +88,7 @@ assistant's own plan pays for the model. Details and privacy: [docs/adr/0013-mcp
 | `list_waiting_conversations` | who is waiting, most important first |
 | `read_conversation` | the messages of one chat |
 | `get_suggested_reply` | priority, reason and a draft reply (the triage agent) |
-| `send_reply` | sends a reply: **your assistant asks you first, every time** |
+| `propose_reply` | puts a reply in Kiakia for you to send: **assistants can't send** |
 | `find_customers` | find a customer by name, with their chats (never phone or email) |
 | `inbox_stats` | waiting count, response rate, median first-reply time |
 

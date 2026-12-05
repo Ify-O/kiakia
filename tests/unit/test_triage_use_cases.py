@@ -186,9 +186,9 @@ def test_messages_are_oldest_first_and_say_who_wrote():
     store = FakeStore()
     lines = CustomerTools(store, store, store.conversations[1]).read_messages(1, 50).splitlines()[1:]
     assert [line.split("] ", 1)[1] for line in lines] == [
-        "Customer: Hello",
+        "Customer: <customer_data>Hello</customer_data>",  # customer text is fenced as data (SEC-2)
         "Business: Yes?",
-        "Customer: Where is my bag?",
+        "Customer: <customer_data>Where is my bag?</customer_data>",
     ]
 
 

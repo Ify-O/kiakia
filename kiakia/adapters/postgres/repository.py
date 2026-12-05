@@ -54,6 +54,7 @@ from kiakia.domain.models import (
     Period,
     Priority,
     Reject,
+    ReplyProposal,
     RunStatus,
     StoredMessage,
     Triage,
@@ -899,6 +900,7 @@ class PostgresStore:
             )
             stored = _stored(_one(cur))
             cur.execute(_TOUCH_OUTBOUND, (sent_at, conversation_id))
+            cur.execute("DELETE FROM reply_proposals WHERE conversation_id = %s", (conversation_id,))
             if completes is not None:
                 scope, key = completes
                 cur.execute(
@@ -1003,6 +1005,33 @@ class PostgresStore:
             cur.execute(_NEEDING_TRIAGE, (limit,))
             return [int(r[0]) for r in cur.fetchall()]
 
+    # ---------- ProposalStore (ADR 0013) ----------
+
+    def save_proposal(self, proposal: ReplyProposal) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO reply_proposals (conversation_id, text, source, created_at)
+                   VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (conversation_id) DO UPDATE SET
+                       text = EXCLUDED.text, source = EXCLUDED.source, created_at = EXCLUDED.created_at""",
+                (proposal.conversation_id, _text(proposal.text), proposal.source, proposal.created_at),
+            )
+
+    def get_proposal(self, conversation_id: int) -> ReplyProposal | None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT conversation_id, text, source, created_at FROM reply_proposals "
+                "WHERE conversation_id = %s",
+                (conversation_id,),
+            )
+            row = cur.fetchone()
+        return ReplyProposal(*row) if row else None
+
+    def discard_proposal(self, conversation_id: int) -> bool:
+        with self._conn.cursor() as cur:
+            cur.execute("DELETE FROM reply_proposals WHERE conversation_id = %s", (conversation_id,))
+            return cur.rowcount == 1
+
     # ---------- Demo mode (ADR 0008) ----------
 
     def reset_demo_data(self) -> None:
@@ -1014,7 +1043,8 @@ class PostgresStore:
                 raise StorageUnavailable(f"refusing to wipe {name!r}: only a demo database may be reset")
             cur.execute(
                 "TRUNCATE messages, conversations, contact_identities, contacts, sync_cursors, import_runs, "
-                "rejected_updates, idempotency_keys, consent_events, privacy_log RESTART IDENTITY CASCADE"
+                "rejected_updates, idempotency_keys, consent_events, privacy_log, reply_proposals "
+                "RESTART IDENTITY CASCADE"
             )
 
     # ---------- Customer rights and export (ADR 0009) ----------

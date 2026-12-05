@@ -30,6 +30,7 @@ from .models import (
     Message,
     Period,
     Reject,
+    ReplyProposal,
     RunStatus,
     SentMessage,
     StoredMessage,
@@ -144,7 +145,8 @@ class ReplyStore(Protocol):
     ) -> StoredMessage:
         """Store an outgoing reply; the conversation stops being 'waiting'. `completes` is the
         Idempotency-Key (scope, key) to mark completed IN THE SAME TRANSACTION, so a crash can't
-        leave a stored reply with a key stuck "in progress" (ADR 0004)."""
+        leave a stored reply with a key stuck "in progress" (ADR 0004). Any proposed reply for the
+        conversation is removed in the same transaction: it has been answered."""
         ...
 
     def get_message(self, message_id: int) -> StoredMessage | None: ...
@@ -253,4 +255,18 @@ class TriageStore(Protocol):
 
     def conversations_needing_triage(self, limit: int) -> list[int]:
         """Waiting conversations without an up-to-date triage, longest waiting first."""
+        ...
+
+
+class ProposalStore(Protocol):
+    """Replies proposed by AI assistants, waiting for the owner (review SEC-1)."""
+
+    def save_proposal(self, proposal: ReplyProposal) -> None:
+        """Store it, replacing the conversation's earlier proposal."""
+        ...
+
+    def get_proposal(self, conversation_id: int) -> ReplyProposal | None: ...
+
+    def discard_proposal(self, conversation_id: int) -> bool:
+        """Delete it; False if there was none."""
         ...

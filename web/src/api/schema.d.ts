@@ -136,6 +136,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversationId}/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the reply an AI assistant proposed
+         * @description The reply an assistant proposed over MCP (docs/adr/0013). It was **not** sent: show it to
+         *     the owner, who can copy it into the reply box and send it with createReply. 404 if none.
+         *     Sending any reply to the conversation removes the proposal.
+         */
+        get: operations["getProposal"];
+        put?: never;
+        post?: never;
+        /** Discard the proposed reply */
+        delete: operations["discardProposal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/messages": {
         parameters: {
             query?: never;
@@ -353,6 +379,27 @@ export interface components {
             agent: string;
             /** Format: date-time */
             createdAt: string;
+            warnings: components["schemas"]["DraftWarnings"];
+        };
+        /**
+         * @description Reasons to read a draft twice before sending: it contains a link, an email address, an
+         *     account or card number, a phone number, or asks for a payment. A draft written after reading
+         *     customer text can be steered by that text. Warnings, not blocks. Empty = nothing unusual.
+         * @example [
+         *       "contains an account or card number"
+         *     ]
+         */
+        DraftWarnings: string[];
+        /** @description A reply an AI assistant proposed. Nothing was sent; the owner decides. */
+        Proposal: {
+            /** Format: int64 */
+            conversationId: number;
+            text: string;
+            /** @description Who proposed it, e.g. `mcp`. */
+            source: string;
+            /** Format: date-time */
+            createdAt: string;
+            warnings: components["schemas"]["DraftWarnings"];
         };
         Contact: {
             /** Format: int64 */
@@ -572,7 +619,7 @@ export interface components {
             email?: string;
         };
         ReplyCreate: {
-            /** @description The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit). */
+            /** @description The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit). A reply that still has a gap like `[price]` is refused with 422, so a suggestion can't go out half-filled. */
             text: string;
         };
         PageInfo: {
@@ -1067,6 +1114,58 @@ export interface operations {
             409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["BadGateway"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    discardProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's id. */
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discarded. Asking again returns 404. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };

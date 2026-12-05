@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.5.1
+  version: 1.6.0
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -42,6 +42,8 @@ tags:
     description: Download consented customer lists for spreadsheets and ads (docs/adr/0009).
   - name: Triage
     description: The triage agent's priority and suggested reply for a waiting conversation (docs/adr/0011). A person always sends.
+  - name: Proposals
+    description: Replies proposed by an AI assistant over MCP (docs/adr/0013). They are never sent by themselves; the owner sends them from Kiakia.
   - name: Stats
     description: Numbers for the dashboard.
   - name: Health
@@ -307,6 +309,48 @@ paths:
           $ref: "#/components/responses/Conflict"
         "502":
           $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/conversations/{conversationId}/proposal:
+    parameters:
+      - $ref: "#/components/parameters/ConversationId"
+    get:
+      operationId: getProposal
+      tags: [Proposals]
+      summary: Get the reply an AI assistant proposed
+      description: |
+        The reply an assistant proposed over MCP (docs/adr/0013). It was **not** sent: show it to
+        the owner, who can copy it into the reply box and send it with createReply. 404 if none.
+        Sending any reply to the conversation removes the proposal.
+      responses:
+        "200":
+          description: The proposal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      operationId: discardProposal
+      tags: [Proposals]
+      summary: Discard the proposed reply
+      responses:
+        "204":
+          description: Discarded. Asking again returns 404.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -665,7 +709,7 @@ components:
       type: object
       additionalProperties: false
       description: The triage agent's suggestion for one conversation. Never sent automatically.
-      required: [conversationId, priority, reason, category, suggestedReply, upToDate, agent, createdAt]
+      required: [conversationId, priority, reason, category, suggestedReply, upToDate, agent, createdAt, warnings]
       properties:
         conversationId:
           type: integer
@@ -695,6 +739,43 @@ components:
         createdAt:
           type: string
           format: date-time
+        warnings:
+          $ref: "#/components/schemas/DraftWarnings"
+
+    DraftWarnings:
+      type: array
+      maxItems: 10
+      description: |
+        Reasons to read a draft twice before sending: it contains a link, an email address, an
+        account or card number, a phone number, or asks for a payment. A draft written after reading
+        customer text can be steered by that text. Warnings, not blocks. Empty = nothing unusual.
+      items:
+        type: string
+        maxLength: 100
+      example: [contains an account or card number]
+
+    Proposal:
+      type: object
+      additionalProperties: false
+      description: A reply an AI assistant proposed. Nothing was sent; the owner decides.
+      required: [conversationId, text, source, createdAt, warnings]
+      properties:
+        conversationId:
+          type: integer
+          format: int64
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        source:
+          type: string
+          maxLength: 100
+          description: Who proposed it, e.g. `mcp`.
+        createdAt:
+          type: string
+          format: date-time
+        warnings:
+          $ref: "#/components/schemas/DraftWarnings"
 
     Contact:
       type: object
@@ -1132,7 +1213,9 @@ components:
           minLength: 1
           maxLength: 4096
           pattern: "\\S"
-          description: The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit).
+          not:
+            pattern: "\\[[^\\]\\n]{1,40}\\]"
+          description: The reply. Must contain at least one non-space character (`\\S`); leading and trailing spaces are removed. Max 4096 characters (Telegram's limit). A reply that still has a gap like `[price]` is refused with 422, so a suggestion can't go out half-filled.
 
     PageInfo:
       type: object

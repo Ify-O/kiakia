@@ -3,6 +3,7 @@ import { api, ApiProblem, unwrap, type Triage } from "../api/client";
 import { usePolling } from "../hooks/usePolling";
 import { CATEGORY_LABEL, PRIORITY_LABEL } from "../lib/platforms";
 import { useToast } from "./common";
+import { DraftWarnings } from "./DraftWarnings";
 
 /**
  * The triage agent's suggestion for a waiting conversation (ADR 0011).
@@ -72,6 +73,7 @@ export function TriageCard({ conversationId, onUse }: { conversationId: number; 
             <p className="hint">⚠ The customer wrote again since this suggestion. Ask again for a fresh one.</p>
           )}
           <p className="suggested">{t.suggestedReply}</p>
+          <DraftWarnings warnings={t.warnings} />
           <div className="triage-actions">
             <button type="button" className="btn ok" onClick={() => { onUse(t.suggestedReply); toast("Copied to the reply box. Check it, fill any [gaps], then press Send."); }}>
               ✎ Use this reply

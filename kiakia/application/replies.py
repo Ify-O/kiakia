@@ -1,6 +1,6 @@
 """Use case: reply to a customer from Kiakia, safely (idempotent, docs/adr/0004).
 
-    1. validate the text, find the conversation          (422 / 404)
+    1. validate the text (no [gap] left), find the conversation   (422 / 404)
     2. claim the Idempotency-Key                          (replay / 409)
     3. send through the conversation's channel            (502 / 503)
     4. store the reply AND complete the key, in one transaction
@@ -22,11 +22,11 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from kiakia.domain.drafts import MAX_LENGTH, checked_reply_text
 from kiakia.domain.errors import (
     ChannelNotSupported,
     DeliveryUnknown,
     IdempotencyConflict,
-    InvalidInput,
     NotFound,
     SentNotRecorded,
     StorageUnavailable,
@@ -37,7 +37,7 @@ from kiakia.domain.ports import ConversationQuery, IdempotencyStore, MessageSend
 log = logging.getLogger(__name__)
 
 SCOPE = "replies"
-MAX_LENGTH = 4096  # Telegram's limit, also in openapi.yaml
+__all__ = ["MAX_LENGTH", "SCOPE", "ReplyResult", "SendReply", "request_fingerprint"]
 
 
 @dataclass(frozen=True)
@@ -50,18 +50,6 @@ def request_fingerprint(conversation_id: int, text: str) -> str:
     """Same conversation + same text = same request (used to detect key reuse)."""
     raw = json.dumps({"conversation": conversation_id, "text": text}, sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
-
-
-def content_key(conversation_id: int, text: str) -> str:
-    """An Idempotency-Key derived from WHAT is sent, for callers that can't keep a key between
-    retries (an AI assistant calling the MCP tool again, ADR 0013).
-
-    Only the conversation and the text: nothing that changes while a retry is in flight (review
-    ERR-4: including the customer's newest message made a retry after "hello??" a new send).
-    So the same text to the same customer is sent once; repeating it within 24 h replays the
-    first send, and after a maybe-delivered failure it stays blocked until the owner checks."""
-    raw = f"{conversation_id}:{text.replace(chr(0), '').strip()}"
-    return "content-" + hashlib.sha256(raw.encode()).hexdigest()[:48]
 
 
 class SendReply:
@@ -78,11 +66,7 @@ class SendReply:
         self.senders = senders
 
     def run(self, conversation_id: int, text: str, idempotency_key: str) -> ReplyResult:
-        text = text.replace("\x00", "").strip()  # NUL can't be stored or sent meaningfully
-        if not text:
-            raise InvalidInput("text", "must not be empty")
-        if len(text) > MAX_LENGTH:
-            raise InvalidInput("text", f"must be at most {MAX_LENGTH} characters")
+        text = checked_reply_text(text)  # the same rules for the inbox, Kia and AI assistants
 
         detail = self.conversations.get_conversation(conversation_id)
         if detail is None:

@@ -2,6 +2,7 @@ import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, ApiProblem, unwrap, type Category, type Message } from "../api/client";
 import { celebrate, Empty, InlineError, Skeletons, timeLine, useToast } from "../components/common";
 import { ConsentBanner } from "../components/ConsentBanner";
+import { ProposalCard } from "../components/ProposalCard";
 import { TriageCard } from "../components/TriageCard";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { when } from "../lib/format";
@@ -253,6 +254,7 @@ export function ConversationPane({
           )}
         </div>
       )}
+      <ProposalCard conversationId={id} onUse={updateText} />
       {c.status === "waiting" && <TriageCard conversationId={id} onUse={updateText} />}
       <form className="composer" onSubmit={(e) => void send(e)} noValidate>
         <label htmlFor="reply" className="hint">

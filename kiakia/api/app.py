@@ -52,6 +52,7 @@ from .schemas import (
     InboxStatsOut,
     MessageOut,
     MessagePageOut,
+    ProposalOut,
     ReplyIn,
     TriageOut,
 )
@@ -238,6 +239,21 @@ def create_app(
     def run_triage(services: ServicesDep, conversation_id: ConversationId) -> TriageOut:
         triage = services.triage_conversation().run(conversation_id)
         return TriageOut.from_view(TriageView(triage=triage, up_to_date=True))
+
+    # ---------- Replies proposed by AI assistants (ADR 0013) ----------
+
+    @api.get(
+        "/v1/conversations/{conversationId}/proposal",
+        response_model=ProposalOut,
+        response_model_by_alias=True,
+    )
+    def get_proposal(services: ServicesDep, conversation_id: ConversationId) -> ProposalOut:
+        return ProposalOut.from_view(services.get_proposal().run(conversation_id))
+
+    @api.delete("/v1/conversations/{conversationId}/proposal", status_code=204)
+    def discard_proposal(services: ServicesDep, conversation_id: ConversationId) -> Response:
+        services.discard_proposal().run(conversation_id)
+        return Response(status_code=204)
 
     # ---------- Customers + consent (ADR 0007) ----------
 

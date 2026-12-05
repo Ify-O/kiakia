@@ -10,6 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from pydantic.alias_generators import to_camel
 
+from kiakia.application.proposals import ProposalView
+from kiakia.domain.drafts import draft_warnings
 from kiakia.domain.models import (
     Category,
     Channel,
@@ -100,6 +102,7 @@ class TriageOut(ApiModel):
     up_to_date: bool
     agent: str
     created_at: datetime
+    warnings: list[str]
 
     @classmethod
     def from_view(cls, v: TriageView) -> "TriageOut":
@@ -113,6 +116,26 @@ class TriageOut(ApiModel):
             up_to_date=v.up_to_date,
             agent=t.agent,
             created_at=_utc(t.created_at),
+            warnings=draft_warnings(d.suggested_reply),
+        )
+
+
+class ProposalOut(ApiModel):
+    conversation_id: int
+    text: str
+    source: str
+    created_at: datetime
+    warnings: list[str]
+
+    @classmethod
+    def from_view(cls, v: ProposalView) -> "ProposalOut":
+        p = v.proposal
+        return cls(
+            conversation_id=p.conversation_id,
+            text=p.text,
+            source=p.source,
+            created_at=_utc(p.created_at),
+            warnings=v.warnings,
         )
 
 
