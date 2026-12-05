@@ -5,7 +5,7 @@ import { useNow, usePolling } from "./hooks/usePolling";
 import { PLATFORMS } from "./lib/platforms";
 import { Customers } from "./views/Customers";
 import { Dashboard } from "./views/Dashboard";
-import type { Draft } from "./views/ConversationPane";
+import { DraftStore } from "./lib/replies";
 import { Inbox } from "./views/Inbox";
 import { Platforms } from "./views/Platforms";
 
@@ -20,7 +20,7 @@ export function App() {
   const toast = useToast();
   // Reply drafts + their Idempotency-Keys live HERE, above the view switch: Inbox unmounts when you
   // open another view, and losing a "maybe delivered" draft's key could send the reply twice (ADR 0004).
-  const drafts = useRef(new Map<number, Draft>());
+  const drafts = useRef(new DraftStore("kiakia.inbox.draft."));
 
   // 🆕 New-customer alert (ADR 0007): a waiting chat we haven't seen before, from someone never asked.
   const seen = useRef<Set<number> | null>(null);

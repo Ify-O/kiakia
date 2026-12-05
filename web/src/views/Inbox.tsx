@@ -4,7 +4,8 @@ import { ConversationRow, Empty, InlineError, Skeletons } from "../components/co
 import { useDebounced, useNow, usePolling } from "../hooks/usePolling";
 import { presetRange, type Preset } from "../lib/format";
 import { CHANNELS, PlatformIcon } from "../lib/platforms";
-import { ConversationPane, type Draft } from "./ConversationPane";
+import type { DraftStore } from "../lib/replies";
+import { ConversationPane } from "./ConversationPane";
 
 type Tab = ConversationStatus | "all";
 type CategoryFilter = "" | "enquiry" | "order" | "complaint" | "other" | "none";
@@ -18,7 +19,7 @@ export function Inbox({
 }: {
   selected: number | null;
   onSelect: (id: number | null) => void;
-  drafts: Map<number, Draft>; // one draft + Idempotency-Key per conversation, kept by App (survives view switches)
+  drafts: DraftStore; // one draft + Idempotency-Key per conversation, kept by App (survives view switches)
 }) {
   const now = useNow();
   const [tab, setTab] = useState<Tab>("waiting");

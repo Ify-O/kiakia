@@ -746,7 +746,9 @@ export interface components {
          * @description For triage: the agent couldn't finish (`agent-error`; try again).
          *     For replies: the channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
          *     couldn't confirm delivery (`delivery-unknown`; it may have arrived, so check the chat before
-         *     sending again with a NEW Idempotency-Key; retrying the same key returns 409 until it expires).
+         *     sending again with a NEW Idempotency-Key; retrying the same key keeps returning 409), or it was
+         *     delivered but couldn't be saved (`sent-not-recorded`; the customer HAS it: don't send again).
+         *     Only `channel-error` means nothing was sent. In-progress keys never expire by themselves.
          */
         BadGateway: {
             headers: {

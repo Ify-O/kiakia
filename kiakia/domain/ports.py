@@ -135,9 +135,16 @@ class MessageSender(Protocol):
 
 class ReplyStore(Protocol):
     def record_reply(
-        self, conversation_id: int, external_message_id: str, text: str, sent_at: datetime
+        self,
+        conversation_id: int,
+        external_message_id: str,
+        text: str,
+        sent_at: datetime,
+        completes: tuple[str, str] | None = None,
     ) -> StoredMessage:
-        """Store an outgoing reply; the conversation stops being 'waiting'."""
+        """Store an outgoing reply; the conversation stops being 'waiting'. `completes` is the
+        Idempotency-Key (scope, key) to mark completed IN THE SAME TRANSACTION, so a crash can't
+        leave a stored reply with a key stuck "in progress" (ADR 0004)."""
         ...
 
     def get_message(self, message_id: int) -> StoredMessage | None: ...
@@ -147,11 +154,10 @@ class IdempotencyStore(Protocol):
     """Remembers Idempotency-Keys (docs/adr/0004)."""
 
     def claim(self, scope: str, key: str, request_hash: str) -> IdempotencyClaim:
-        """Atomically: NEW if unseen (or expired), REPLAY if done with the same request,
-        MISMATCH if used with a different request, IN_PROGRESS if still running."""
+        """Atomically: NEW if unseen (or completed and expired), REPLAY if done with the same
+        request, MISMATCH if used with a different request, IN_PROGRESS if still running or maybe
+        delivered. An in-progress key never expires by itself: it may have reached the customer."""
         ...
-
-    def complete(self, scope: str, key: str, message_id: int) -> None: ...
 
     def release(self, scope: str, key: str) -> None:
         """Forget a key whose request failed before anything was sent, so it can be retried."""

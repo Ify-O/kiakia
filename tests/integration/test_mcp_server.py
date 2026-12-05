@@ -14,7 +14,7 @@ from kiakia.adapters.postgres.repository import PostgresStore
 from kiakia.adapters.rules.triage import RuleBasedTriageAgent
 from kiakia.bootstrap import app
 from kiakia.domain.models import Channel, Direction, Message, MessageKind, Sender, SentMessage
-from kiakia.mcp_server import build_server, reply_key
+from kiakia.mcp_server import build_server
 from tests.conftest import TEST_DB
 
 pytestmark = pytest.mark.integration
@@ -191,8 +191,12 @@ def test_inbox_stats(server):
     assert s["oldest_waiting_minutes"] == 60
 
 
-def test_reply_key_changes_when_the_customer_writes_again():
-    assert reply_key(1, 10, "Hi") == reply_key(1, 10, " Hi ")
-    assert reply_key(1, 10, "Hi") != reply_key(1, 11, "Hi")
-    assert reply_key(1, 10, "Hi") != reply_key(2, 10, "Hi")
-    assert len(reply_key(1, 10, "Hi")) <= 255
+def test_retry_after_the_customer_writes_again_is_not_a_second_send(server, conn, sender):
+    """Review ERR-4: the customer writing "hello??" between two identical calls must not cause a resend."""
+    ada = conversation_id(server, "Ada Test")
+    args = {"conversation_id": ada, "text": "Yes, we have it in silver."}
+    (first,) = call(server, ("send_reply", args))
+    PostgresStore(conn).save_messages([_msg("9001", 3, 0, ADA, "hello??")])
+    (retry,) = call(server, ("send_reply", args))
+    assert data(first)["already_sent"] is False and data(retry)["already_sent"] is True
+    assert sender.sent == [("9001", args["text"])]

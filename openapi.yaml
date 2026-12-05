@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.5.0
+  version: 1.5.1
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -1360,7 +1360,9 @@ components:
         For triage: the agent couldn't finish (`agent-error`; try again).
         For replies: the channel (e.g. Telegram) refused the message (`channel-error`; nothing was sent), or we
         couldn't confirm delivery (`delivery-unknown`; it may have arrived, so check the chat before
-        sending again with a NEW Idempotency-Key; retrying the same key returns 409 until it expires).
+        sending again with a NEW Idempotency-Key; retrying the same key keeps returning 409), or it was
+        delivered but couldn't be saved (`sent-not-recorded`; the customer HAS it: don't send again).
+        Only `channel-error` means nothing was sent. In-progress keys never expire by themselves.
       content:
         application/problem+json:
           schema:

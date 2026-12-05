@@ -63,6 +63,11 @@ class DeliveryUnknown(KiakiaError):
     It may have reached the customer, so it must NOT be retried automatically (-> 502)."""
 
 
+class SentNotRecorded(KiakiaError):
+    """The channel accepted the reply, so the customer HAS it, but storing it failed (-> 502).
+    The Idempotency-Key stays locked, so no retry can send it a second time (ADR 0004)."""
+
+
 class InvalidQuery(KiakiaError):
     """A query parameter is invalid in a way only the domain can tell (-> 400)."""
 

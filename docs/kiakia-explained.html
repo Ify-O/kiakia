@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiakia Explained</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Raleway:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical write-up a student can present, decision first, then reasons
+   IDEA a metro map: every message rides one line from the customer to the reply, and each station is a layer of the code
+   PICTURE the Kiakia line drawn large: Telegram/email in, importer, database, triage, three screens, reply out
+   COLOUR white ground, black ink, teal #15d4be and blue #00b5e2 as the two lines, red for problems; night is black
+   TYPE Raleway 800 for headings, Raleway 500 for text
+   LAYOUT title and summary across the top, the line full width beneath; then bands; phones stack */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b0d0f);--ink:light-dark(#111111,#eef1f2);--mut:light-dark(#555c61,#a5afb4);--line:light-dark(#e4e8ea,#23292d);--soft:light-dark(#f4f8f9,#13181b);--teal:#15d4be;--blue:#00b5e2;--red:#e5484d;--amber:#f2a516;--tealink:light-dark(#08776b,#3fe6d2);--blueink:light-dark(#00668a,#4fd2f5)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.6 Raleway,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:800;line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(26px,3.4vw,36px);margin-bottom:10px}
+h3{font-size:19px;margin-bottom:6px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--blueink)}
+code{font:600 .92em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.band{padding:clamp(28px,4vw,60px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--soft)}
+.dark{background:#0b0d0f;color:#eef1f2}
+.dark p,.dark li{color:#c9d1d5}
+.lede{font-size:18px;color:var(--mut);margin-top:12px}
+.head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:28px;align-items:end}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:10px}
+.fig1{border-top:3px solid var(--ink);padding-top:8px}
+.fig1 b{display:block;font-size:clamp(26px,3vw,34px);font-weight:800;line-height:1.1}
+.fig1 span{font-size:13px;color:var(--mut)}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);font-weight:700;font-size:14px;padding:8px 12px;border-radius:999px;border:1px solid var(--line)}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--teal);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.map{margin-top:26px;overflow-x:auto}
+.map svg{display:block;width:100%;min-width:760px;height:auto}
+.map text{font:700 13px Raleway,sans-serif;fill:currentColor}
+.map .small{font-weight:500;font-size:12px;fill:var(--mut)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:18px}
+.alt .card{background:var(--bg)}
+.card p:last-child{margin-bottom:0}
+.why{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px;font-size:15px}
+.why div{border-left:3px solid var(--line);padding-left:10px}
+.why b{display:block;font-size:13px;color:var(--mut)}
+.why .y{border-color:var(--teal)}
+.why .t{border-color:var(--amber)}
+details.dec{border-top:1px solid var(--line);padding:14px 0}
+details.dec summary{cursor:pointer;font-weight:800;font-size:18px;list-style:none;display:flex;gap:10px;align-items:baseline}
+details.dec summary::before{content:"+";color:var(--tealink);width:14px;flex:none}
+details.dec[open] summary::before{content:"\2212"}
+details.dec summary span{font-weight:600;font-size:13px;color:var(--mut)}
+.steps{counter-reset:s;display:grid;gap:10px;padding:0;margin:0;list-style:none}
+.steps li{counter-increment:s;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:start}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--bg);font-weight:800}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:700}
+.sev{display:inline-block;font-size:12px;font-weight:800;border-radius:6px;padding:1px 8px;white-space:nowrap;color:#fff}
+.sev.critical{background:var(--red)}
+.sev.high{background:#c2410c}
+.sev.medium{background:var(--amber);color:#111}
+.sev.low{background:#6b7280}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.filters button{font:700 14px Raleway,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.filters button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.filters button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.tally{display:flex;gap:4px;height:14px;border-radius:7px;overflow:hidden;margin:10px 0 4px}
+.tally i{display:block}
+.state svg{width:100%;height:auto;max-width:880px;display:block}
+.state text{font:700 13px Raleway,sans-serif;fill:currentColor}
+.state .small{font-weight:500;font-size:12px;fill:var(--mut)}
+figcaption{font-size:14px;color:var(--mut);margin-top:8px}
+.ok{color:var(--tealink);font-weight:800}
+.bad{color:var(--red);font-weight:800}
+ul.tight{margin:0;padding-left:18px}
+ul.tight li{margin-bottom:6px}
+footer{font-size:14px;color:var(--mut)}
+@media(max-width:760px){.head{grid-template-columns:minmax(0,1fr)}.why{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:grid;grid-template-columns:7em minmax(0,1fr);gap:8px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mut);font-size:12px;font-weight:700}}
+@media(prefers-reduced-motion:no-preference){.token{animation:ride 9s linear infinite}}
+@keyframes ride{from{offset-distance:0%}to{offset-distance:100%}}
+</style>
+</head>
+<body>
+
+<header class="band">
+  <div class="wrap head">
+    <div>
+      <h1>Kiakia, explained: one inbox, one line from customer to reply</h1>
+      <p class="lede">Everything built so far, how a message moves through it, why each decision was made, and an honest, checked review of what to fix next. Written 05/12/2026 for presenting the project.</p>
+    </div>
+    <div class="figs" aria-label="Project in numbers">
+      <div class="fig1"><b>13</b><span>decision records (ADRs)</span></div>
+      <div class="fig1"><b>15</b><span>API operations, contract-first</span></div>
+      <div class="fig1"><b>394</b><span>automated tests passing (377 Python, 17 web)</span></div>
+      <div class="fig1"><b>3</b><span>ways in: web inbox, Kia, AI assistants (MCP)</span></div>
+    </div>
+  </div>
+  <div class="wrap map">
+    <figure>
+      <svg viewBox="0 0 1200 300" role="img" aria-label="The Kiakia line: customer messages come in from Telegram and email, are imported into PostgreSQL, triaged, shown in three screens, and the owner's reply goes back out once.">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+        <path id="route" d="M60 110 H460 Q500 110 520 150 L560 230 Q575 255 610 255 H1010 Q1060 255 1080 210 L1130 110" fill="none" stroke="#15d4be" stroke-width="12" stroke-linecap="round"/>
+        <path d="M1130 110 Q1150 60 1100 50 H120 Q70 50 60 80" fill="none" stroke="#00b5e2" stroke-width="6" stroke-dasharray="2 12" stroke-linecap="round" marker-end="url(#ar)"/>
+        <g>
+          <circle cx="60" cy="110" r="14" fill="var(--bg)" stroke="currentColor" stroke-width="5"/>
+          <text x="60" y="150" text-anchor="middle">Customer</text><text x="60" y="166" class="small" text-anchor="middle">Telegram, email</text>
+          <circle cx="220" cy="110" r="14" fill="var(--bg)" stroke="currentColor" stroke-width="5"/>
+          <text x="220" y="150" text-anchor="middle">Importer</text><text x="220" y="166" class="small" text-anchor="middle">watch: polls, saves once</text>
+          <circle cx="400" cy="110" r="14" fill="var(--bg)" stroke="currentColor" stroke-width="5"/>
+          <text x="400" y="150" text-anchor="middle">PostgreSQL</text><text x="400" y="166" class="small" text-anchor="middle">8 migrations</text>
+          <circle cx="620" cy="255" r="14" fill="var(--bg)" stroke="currentColor" stroke-width="5"/>
+          <text x="620" y="222" text-anchor="middle">Triage agent</text><text x="620" y="206" class="small" text-anchor="middle">priority + draft</text>
+          <circle cx="790" cy="255" r="14" fill="var(--bg)" stroke="currentColor" stroke-width="5"/>
+          <text x="790" y="222" text-anchor="middle">Use cases</text><text x="790" y="206" class="small" text-anchor="middle">one rulebook</text>
+          <circle cx="960" cy="255" r="14" fill="var(--bg)" stroke="currentColor" stroke-width="5"/>
+          <text x="960" y="222" text-anchor="middle">Inbox · Kia · MCP</text><text x="960" y="206" class="small" text-anchor="middle">a person decides</text>
+          <circle cx="1130" cy="110" r="14" fill="var(--bg)" stroke="currentColor" stroke-width="5"/>
+          <text x="1130" y="150" text-anchor="middle">Reply</text><text x="1130" y="166" class="small" text-anchor="middle">sent exactly once</text>
+          <text x="600" y="40" text-anchor="middle" class="small">the reply rides back to the customer on their own channel</text>
+        </g>
+        <circle class="token" r="8" fill="#00b5e2" style="offset-path:path('M60 110 H460 Q500 110 520 150 L560 230 Q575 255 610 255 H1010 Q1060 255 1080 210 L1130 110')"/>
+      </svg>
+      <figcaption>The whole project is one line. Each station is a layer of the code; the blue dot is a message on its way to a reply.</figcaption>
+    </figure>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#built">What we built</a><a href="#flow">How a message flows</a><a href="#arch">Architecture</a><a href="#decisions">Decisions and why</a><a href="#idem">Idempotency</a><a href="#errors">Errors</a><a href="#security">Security and privacy</a><a href="#review">Critical review</a><a href="#plan">Fix plan</a><a href="#words">Words to know</a>
+</nav>
+
+<section class="band" id="built">
+  <div class="wrap">
+    <h2>What we built</h2>
+    <p>Kiakia solves one problem for chat-first small businesses: customers who write and never get an answer. It started as a Telegram importer and grew, one decision record at a time.</p>
+    <div class="cols" id="parts"></div>
+  </div>
+</section>
+
+<section class="band alt" id="flow">
+  <div class="wrap">
+    <h2>How one message flows, start to finish</h2>
+    <div class="cols">
+      <ol class="steps">
+        <li><div><b>A customer writes</b> on Telegram or email. <code>kiakia watch</code> asks the platform for new messages (long polling for Telegram, IMAP for email).</div></li>
+        <li><div><b>It is saved once.</b> Each message has the platform's own id, and the database refuses duplicates, so re-reading the same message is harmless. Bad updates go to a dead-letter table instead of crashing the importer.</div></li>
+        <li><div><b>The conversation is now "waiting".</b> Waiting means the newest message is from the customer. That one rule drives the inbox, the stats and the alerts.</div></li>
+        <li><div><b>The triage agent reads it</b> within 15 seconds: priority, a one-line reason and a draft reply. Free keyword rules by default, Claude if you add a key. It can only read.</div></li>
+      </ol>
+      <ol class="steps" start="5" style="counter-reset:s 4">
+        <li><div><b>You see it</b> in the web inbox, in Kia on your desktop, or by asking Claude through the MCP server. All three call the same use cases.</div></li>
+        <li><div><b>You approve the text.</b> Kia refuses to send while a <code>[gap]</code> like <code>[price]</code> is left; Claude Desktop asks before every <code>send_reply</code>.</div></li>
+        <li><div><b>It is sent exactly once.</b> The Idempotency-Key makes a retry return the first result instead of sending again.</div></li>
+        <li><div><b>The conversation stops waiting,</b> the stats update, and if you forget a customer later, their messages, triage and consent records go with them.</div></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="arch">
+  <div class="wrap">
+    <h2>Architecture: the rules in the middle, the tools at the edge</h2>
+    <div class="cols">
+      <figure>
+        <svg viewBox="0 0 520 380" role="img" aria-label="Clean architecture rings: domain in the centre, application use cases around it, adapters and entry points outside. Arrows point inward only." style="width:100%;height:auto">
+          <circle cx="260" cy="190" r="178" fill="none" stroke="#00b5e2" stroke-width="3"/>
+          <circle cx="260" cy="190" r="118" fill="none" stroke="#15d4be" stroke-width="3"/>
+          <circle cx="260" cy="190" r="58" fill="#15d4be" opacity=".18" stroke="#15d4be" stroke-width="3"/>
+          <text x="260" y="186" text-anchor="middle" style="font:800 15px Raleway;fill:currentColor">domain</text>
+          <text x="260" y="204" text-anchor="middle" style="font:500 11px Raleway;fill:currentColor">models · ports · errors</text>
+          <text x="260" y="104" text-anchor="middle" style="font:800 14px Raleway;fill:currentColor">application</text>
+          <text x="260" y="120" text-anchor="middle" style="font:500 11px Raleway;fill:currentColor">SendReply · TriageConversation …</text>
+          <text x="260" y="34" text-anchor="middle" style="font:800 14px Raleway;fill:currentColor">adapters and entry points</text>
+          <text x="110" y="300" text-anchor="middle" style="font:600 12px Raleway;fill:currentColor">postgres</text>
+          <text x="410" y="300" text-anchor="middle" style="font:600 12px Raleway;fill:currentColor">telegram · email</text>
+          <text x="96" y="110" text-anchor="middle" style="font:600 12px Raleway;fill:currentColor">FastAPI</text>
+          <text x="424" y="110" text-anchor="middle" style="font:600 12px Raleway;fill:currentColor">MCP · CLI</text>
+          <text x="260" y="358" text-anchor="middle" style="font:600 12px Raleway;fill:currentColor">anthropic · rules · spreadsheet</text>
+          <path d="M150 280 L205 235" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/>
+          <path d="M370 280 L315 235" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/>
+        </svg>
+        <figcaption>Dependencies point inward only. The domain knows nothing about Postgres, FastAPI, Telegram or Claude.</figcaption>
+      </figure>
+      <div>
+        <p><b>Domain</b> holds the words of the business (Conversation, Customer, Triage) and the <i>ports</i>: Python Protocols such as <code>MessageSender</code> or <code>TriageAgent</code> that say what is needed, not how.</p>
+        <p><b>Application</b> holds one class per job (<code>SendReply</code>, <code>ForgetCustomer</code>, <code>TriageConversation</code>). Every rule lives here once: consent, idempotency, who counts as waiting.</p>
+        <p><b>Adapters</b> do the talking: SQL for Postgres, HTTP for Telegram, IMAP and SMTP for email, the Anthropic SDK for Claude. They translate library errors into Kiakia's own errors.</p>
+        <p><b>Entry points</b> (FastAPI, the CLI, the MCP server) only translate: HTTP or a tool call in, a use case run, a response out. <code>bootstrap.py</code> is the one place that wires real objects together, which is why tests can swap Telegram for a fake sender and Claude for the free rules.</p>
+        <p><b>Why:</b> when a new channel or a new AI arrives, one adapter changes and the rules stay put. That is how the email channel, the triage agent and the MCP server were added without touching how replies work.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="decisions">
+  <div class="wrap">
+    <h2>The decisions, and why each one was made</h2>
+    <p>Each entry gives the choice, the reason, and what it costs. The full records are in <code>docs/adr</code>.</p>
+    <div id="decs"></div>
+  </div>
+</section>
+
+<section class="band" id="idem">
+  <div class="wrap">
+    <h2>Idempotency: pressing Send twice must never message a customer twice</h2>
+    <div class="cols">
+      <figure class="state">
+        <svg viewBox="0 0 640 300" role="img" aria-label="Idempotency key states: a new key is claimed, the reply is sent, then completed. A definite failure releases the key so a retry is safe. A maybe-delivered failure keeps it locked so nothing is sent twice.">
+          <rect x="20" y="120" width="120" height="56" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+          <text x="80" y="153" text-anchor="middle">new key</text>
+          <rect x="230" y="120" width="140" height="56" rx="12" fill="none" stroke="#00b5e2" stroke-width="3"/>
+          <text x="300" y="146" text-anchor="middle">in progress</text><text x="300" y="164" text-anchor="middle" class="small">claimed + fingerprint</text>
+          <rect x="470" y="30" width="150" height="56" rx="12" fill="none" stroke="#15d4be" stroke-width="3"/>
+          <text x="545" y="56" text-anchor="middle">completed</text><text x="545" y="74" text-anchor="middle" class="small">retry = replay, not resend</text>
+          <rect x="470" y="210" width="150" height="56" rx="12" fill="none" stroke="#e5484d" stroke-width="3"/>
+          <text x="545" y="236" text-anchor="middle">locked</text><text x="545" y="254" text-anchor="middle" class="small">maybe delivered: 409</text>
+          <path d="M140 148 H225" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/><text x="182" y="138" text-anchor="middle" class="small">claim</text>
+          <path d="M370 135 L465 70" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/><text x="400" y="92" class="small">sent + stored</text>
+          <path d="M370 162 L465 228" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/><text x="398" y="214" class="small">timeout</text>
+          <path d="M300 176 Q300 270 80 250 Q60 245 80 180" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#ar)"/>
+          <text x="190" y="285" text-anchor="middle" class="small">refused for sure: key released, retry is safe</text>
+        </svg>
+        <figcaption>The same key with the same text replays the first answer; the same key with different text is refused (409).</figcaption>
+      </figure>
+      <div>
+        <p><b>The problem:</b> networks fail after a message leaves. The browser cannot tell "never sent" from "sent, but the answer got lost". Retrying blindly can double-message a customer.</p>
+        <p><b>The design (ADR 0004):</b> every reply carries an <code>Idempotency-Key</code>. The server stores the key with a SHA-256 fingerprint of the conversation and text, then:</p>
+        <ul class="tight">
+          <li><b>New key:</b> claim it, send, store, mark completed.</li>
+          <li><b>Same key, same text:</b> return the stored reply with <code>Idempotent-Replayed: true</code>. Nothing is sent.</li>
+          <li><b>Same key, different text:</b> 409 Conflict. A key means one reply.</li>
+          <li><b>Definitely not sent</b> (refused, rate limited): release the key, so retrying is safe.</li>
+          <li><b>Maybe sent</b> (timeout after sending): keep it locked; the owner checks the chat first.</li>
+        </ul>
+        <p><b>Where the keys come from:</b> the web inbox and Kia create a random UUID per draft. The MCP server derives one from the conversation, the customer message being answered and the text, because an AI assistant may retry a tool call on its own.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="errors">
+  <div class="wrap">
+    <h2>Errors: every failure has a name, a status and a next step</h2>
+    <p>Adapters turn library errors into Kiakia errors; the API turns those into RFC 9457 Problem Details (<code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>); the MCP server turns them into tool errors that tell the AI what to do next.</p>
+    <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>Kiakia error</th><th>HTTP</th><th>Means</th><th>What the person sees</th></tr></thead>
+        <tbody id="errs"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="security">
+  <div class="wrap">
+    <h2>Security and privacy: what protects customers today</h2>
+    <div class="cols" id="secs"></div>
+  </div>
+</section>
+
+<section class="band dark" id="review">
+  <div class="wrap">
+    <h2>Critical review: what we found, checked against the code</h2>
+    <p id="revsum">Three independent reviewers read the whole codebase (security, error handling and idempotency, architecture) without seeing my reasoning. Their 42 findings were checked by hand against the code and merged into 37. None is critical for a single-owner app on one laptop, but seven are high: three can message a customer twice, and the rest are data protection and reliability. Where I was wrong: I said a prompt injection can only produce a bad draft, but Kia pre-fills that draft; I made the MCP key depend on the latest customer message; and the [gap] rule went into one screen instead of the rules layer.</p>
+    <div class="tally" id="tally" aria-hidden="true"></div>
+    <div class="filters" role="group" aria-label="Filter findings by severity" id="fil"></div>
+    <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>Severity</th><th>Finding</th><th>Where</th><th>Why it matters</th><th>Fix</th></tr></thead>
+        <tbody id="finds"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="plan">
+  <div class="wrap">
+    <h2>Fix plan, most important first</h2>
+    <ol class="steps" id="planlist"></ol>
+  </div>
+</section>
+
+<section class="band alt" id="words">
+  <div class="wrap">
+    <h2>Words to know when you present it</h2>
+    <div class="scroll"><table class="stack"><thead><tr><th>Word</th><th>In one sentence</th></tr></thead><tbody id="gloss"></tbody></table></div>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">Kiakia · branches feature/triage-agent → feature/mcp-server → feature/kia-desktop · page generated from the code and decision records on 05/12/2026.</div></footer>
+
+<script>
+{
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const PARTS = [
+  ["Telegram importer","Long-polls the bot API, saves each message once, keeps a cursor so nothing is missed after a restart, and puts unreadable updates in a dead-letter table."],
+  ["Web inbox","React + TypeScript, typed from openapi.yaml. Waiting customers first, colour by how long they've waited, live every 10 seconds, works on a phone."],
+  ["REST API","FastAPI, 15 operations, Problem Details errors, cursor pages, idempotent replies, security headers, localhost only."],
+  ["Customers and consent","Name, phone and email only with consent asked in the chat and recorded with evidence; STOP removes someone from offers (NDPA 2023)."],
+  ["Customer rights and export","Withdraw consent, forget a customer completely, export the consented offers list to CSV, Excel or Google Ads format, with a privacy log."],
+  ["Email channel","IMAP in, SMTP out, only new mail, newsletters and robots ignored."],
+  ["Demo mode","Its own database and fake customers; replies go nowhere. Safe to present."],
+  ["Triage agent","Priority, reason and draft for every waiting chat. Free rules by default, Claude if a key is added. A person always sends."],
+  ["MCP server","Six tools so Claude Desktop, Cursor or ChatGPT can use Kiakia. Local only, and every send needs your approval."],
+  ["Kia, the desktop assistant","A Mac app with her own icon. Walks you through waiting customers one by one and refuses to send replies with gaps left."]
+];
+document.getElementById("parts").innerHTML = PARTS.map(([t,d]) => `<div class="card"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
+
+const DECS = [
+  ["Contract first: openapi.yaml is the source of truth","ADR 0001","Write the API description before the code; generate the web app's types from it.","Front end and back end cannot drift apart: a renamed field breaks the TypeScript build, not a customer's screen. Contract tests and Schemathesis check the running API against it.","Every change touches the YAML first, which feels slower for tiny changes."],
+  ["Errors as RFC 9457 Problem Details","ADR 0002","One error shape everywhere: type, title, status, detail, and field errors.","Clients can switch on a stable type (delivery-unknown, not-waiting) instead of parsing English text.","A little more code per error type."],
+  ["Cursor (keyset) pagination","ADR 0003","Pages continue from the last item seen, not from an offset.","Offsets skip or repeat rows when new messages arrive while you scroll; keysets don't, and stay fast on big tables.","You can't jump to page 7; cursors are opaque."],
+  ["The one write is \"send a reply\", made idempotent","ADR 0004","An Idempotency-Key per reply, with a fingerprint and four outcomes.","Sending to a real customer can't be undone, so retries must be safe. It follows the IETF Idempotency-Key draft that Stripe popularised.","Keys must be stored and expired (24 hours)."],
+  ["FastAPI and React with Vite","ADR 0005","Python API with pydantic validation; React UI typed from the contract.","FastAPI validates inputs from type hints and serves docs; React is what most teams hire for.","Two languages to maintain."],
+  ["Consent recorded, not assumed","ADR 0007","Ask in the chat, record who said yes, when and in which message.","NDPA 2023 needs a lawful basis and proof; platforms ban marketing without opt-in.","More states to handle (unknown, asked, granted, refused, withdrawn)."],
+  ["Demo mode with its own database","ADR 0008","A separate database ending in \"demo\", fake customers, a sender that sends nothing.","Presenting the app must never message real people; the database name check makes the mistake impossible.","A second database to seed."],
+  ["Forget means delete, with cascades","ADR 0009","Deleting a customer removes messages, consent, triage and identities through foreign keys.","Right to erasure; cascades mean no table can be forgotten later.","Deleted is deleted: no undo."],
+  ["Triage: a person always sends","ADR 0011","The agent only has read tools and a submit tool; drafts are suggestions.","AI drafts can be wrong and customer messages can contain prompt injection; a human check removes both risks.","The owner still has to press Send."],
+  ["Free rules first, Claude optional","ADR 0011","TRIAGE_AGENT=auto uses Claude only when a key exists.","No cost and nothing leaves the laptop by default; the same port takes the smarter agent later.","Rule drafts are templates with gaps."],
+  ["MCP over local stdio, six job-shaped tools","ADR 0013","The assistant starts Kiakia as a child process; tools match the owner's jobs, not database tables.","No port and no login to secure; few clear tools make the model choose correctly; annotations make clients ask before sending.","Only works on the same computer."],
+  ["Kia starts Kiakia through Terminal","Kia","The launcher asks Terminal to run start.sh.","macOS blocks new unsigned apps from reading the Documents folder; Terminal already has that right, and its window shows Kiakia running.","A Terminal window stays open; a signed app would be cleaner."]
+];
+document.getElementById("decs").innerHTML = DECS.map(([t,a,what,why,cost],i) => `
+  <details class="dec"${i<2?" open":""}><summary>${esc(t)} <span>${esc(a)}</span></summary>
+  <div class="why"><div><b>The choice</b>${esc(what)}</div><div class="y"><b>Why</b>${esc(why)}</div><div class="t"><b>What it costs</b>${esc(cost)}</div></div></details>`).join("");
+
+const ERRS = [
+  ["InvalidInput","422","A field is wrong in a way only the rules can tell","The field is highlighted with the reason"],
+  ["NotFound","404","No such conversation or customer","\"Conversation 99 does not exist\" (MCP adds which tool finds ids)"],
+  ["InvalidCursor","400","A page cursor was changed or belongs to another list","Start the list again"],
+  ["IdempotencyConflict","409","Key reused for different text, or still in progress","Check the chat before sending again"],
+  ["NothingToTriage","409","Nobody is waiting in this chat","The customer was already answered"],
+  ["ChannelNotSupported","502","Kiakia can't send on this channel yet","Nothing was sent, draft kept"],
+  ["DeliveryUnknown","502","Sent, but the platform didn't confirm","Maybe delivered: do not resend, check the chat"],
+  ["AgentFailed","502","The triage agent produced nothing usable","Ask again or write the reply"],
+  ["AgentUnavailable","503","Triage is off or the AI can't be reached","Write the reply yourself"],
+  ["StorageUnavailable","503","The database can't be reached","\"Can't reach Kiakia, retrying\" banner"]
+];
+document.getElementById("errs").innerHTML = ERRS.map(r => `<tr>${r.map((c,i)=>`<td data-l="${["Kiakia error","HTTP","Means","What the person sees"][i]}">${i===0?`<code>${esc(c)}</code>`:esc(c)}</td>`).join("")}</tr>`).join("");
+
+const SECS = [
+  ["Local only","The API binds to 127.0.0.1 and the MCP server uses stdio, so nothing listens on the network."],
+  ["Least data to the AI","Triage and MCP tools never return the phone, email or full name fields, and every tool is limited to one customer. Gap found: an email address can become a display name (SEC-6)."],
+  ["Secrets stay secret","Tokens and keys are pydantic SecretStr, never echoed in errors; .env is git-ignored."],
+  ["Injection-safe SQL","Every value is a psycopg parameter; user search text has LIKE wildcards escaped."],
+  ["Untrusted text stays data","Customer messages are labelled as data in prompts; the worst injection can do is a bad draft a person reads."],
+  ["Security headers","CSP, nosniff, frame denial and referrer policy on every API response."]
+];
+document.getElementById("secs").innerHTML = SECS.map(([t,d]) => `<div class="card"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
+
+/* FINDINGS: filled in after verification */
+const F = [
+  {id:"ERR-2",sev:"high",title:"Kia forgets a \"maybe delivered\" lock when you come back to a customer",where:"web/src/views/Kia.tsx",why:"After a timeout the case is locked, but Skip then \"back\" makes a new key and the same draft: one more Send messages the customer twice.",fix:"Keep key and lock per conversation (as the inbox does), in sessionStorage; only an explicit \"I checked, send as new\" makes a new key."},
+  {id:"ERR-1",sev:"high",title:"\"Nothing was sent\" is shown for errors where the reply may have gone out",where:"Kia.tsx, ConversationPane.tsx",why:"If Telegram accepted the reply and saving it failed (503, 500, proxy 502), the owner is told it was not sent and may send again.",fix:"Say \"not sent\" only for errors that prove it (channel refused, validation, 404); everything else is \"check the chat\". Server: a dedicated sent-not-recorded problem type."},
+  {id:"ERR-4",sev:"high",title:"The MCP reply key changes if the customer writes during a retry",where:"kiakia/mcp_server.py reply_key",why:"The key includes the newest customer message, so a retried send_reply after a timeout can go out twice; the tool still claims idempotent_hint.",fix:"Bind the key to the approved draft (an operation id created at approval), and move the rule into a use case instead of the entry point (ARC-2)."},
+  {id:"SEC-1",sev:"high",title:"MCP approval lives only in the prompt (the \"lethal trifecta\")",where:"kiakia/mcp_server.py send_reply",why:"One server gives private data, untrusted customer text and a way to send to any conversation. A crafted message plus \"always allow\" can leak one customer's chat to another.",fix:"Enforce approval in the server: MCP elicitation showing recipient and exact text, or propose_reply + confirm_reply confirmed in Kiakia. Rate-limit sends; mark untrusted text."},
+  {id:"ERR-7",sev:"high",title:"The triage watcher can starve: failed chats block newer ones",where:"triage.py TriageWaiting, repository.py _NEEDING_TRIAGE",why:"The query takes the 20 oldest untriaged chats; if those 20 failed they are skipped every pass and newer customers are never triaged.",fix:"Store failures with a backoff and exclude them in SQL (poison-message pattern); prune the skip list."},
+  {id:"SEC-5",sev:"high",title:"Personal data is stored as plain text, by a database superuser",where:"migrations 0001, 0006, 0007; docker-compose.yml",why:"Names, phones, emails, chat ids and message bodies sit readable in a Docker volume; a stolen laptop or a shared dump exposes everything.",fix:"FileVault + a least-privilege app role now; AES-256-GCM envelope encryption for identifiers with keys in the Keychain, and HMAC-SHA256 blind indexes for exact lookups."},
+  {id:"ERR-11",sev:"high",title:"A triage or send holds a pooled database connection during slow network calls",where:"api/app.py get_services, bootstrap.py, pool.py",why:"An 8-step AI loop can hold one of 10 connections for minutes; a few at once and every request returns 503 \"database not reachable\".",fix:"Read, release, call the AI, then borrow again to save; give the agent a total deadline; UI fetches get timeouts."},
+  {id:"ERR-6",sev:"medium",title:"Send, record and complete are three separate commits",where:"application/replies.py",why:"A crash between them leaves a delivered reply unrecorded (customer still \"waiting\") or a stored reply with a stuck key.",fix:"Record the reply and complete the key in one transaction; write a pending outbound row before sending (transactional outbox)."},
+  {id:"ERR-5",sev:"medium",title:"Expiry also deletes unresolved \"maybe sent\" keys; nothing sweeps old keys",where:"repository.py claim()",why:"After 24 hours the same MCP reply can be sent again; random UI keys are never cleaned, so the table only grows.",fix:"Never auto-expire in-progress keys; sweep completed keys older than 24 h on a timer, with an index on created_at."},
+  {id:"SEC-3",sev:"medium",title:"No login or CSRF check on the local API",where:"api/app.py",why:"Any website you visit can fire POST /triage at 127.0.0.1 (a simple request, no preflight), spending AI credit; any local program can read every customer.",fix:"A per-install secret token checked with compare_digest, injected by the Vite proxy; reject cross-site writes with Sec-Fetch-Site; drop \"testserver\" outside tests."},
+  {id:"SEC-2",sev:"medium",title:"An injected suggestion is pre-filled and sends with one keystroke",where:"triage_agent.py prompt, Kia.tsx",why:"A customer's display name or message can steer the draft (\"pay to this account\"); Kia puts it straight in the box and Cmd+Enter sends it.",fix:"Pass untrusted fields as marked data; flag drafts with account numbers, links or phone numbers; show the suggestion beside the box with \"Use this\"."},
+  {id:"ARC-4",sev:"medium",title:"The \"no [gap] left\" rule exists only in Kia",where:"Kia.tsx vs replies.py",why:"The inbox and the MCP server can send \"[price]\" to a customer. A business rule in one client is not a rule.",fix:"Check it in SendReply (422 with the gap named); clients just show the server's error."},
+  {id:"ERR-8",sev:"medium",title:"Triage saves are last-writer-wins, and the UI and watcher race",where:"repository.py _UPSERT_TRIAGE, Kia.tsx loadTriage",why:"An older run can overwrite a newer suggestion; Kia and the watcher can both pay for the same triage.",fix:"Only save if based_on_message_id is newer; one run per message (advisory lock); Kia reads, the watcher writes."},
+  {id:"ERR-3",sev:"medium",title:"Kia's command box ignores \"busy\" and late answers overwrite the screen",where:"Kia.tsx handle(), askAgain()",why:"Opening a customer mid-send re-enables Send with a new key; a slow \"New suggestion\" can paste customer A's draft into customer B's case.",fix:"Refuse commands while busy; functional state updates checked by id; AbortController; a small reducer for Kia's states."},
+  {id:"SEC-6",sev:"medium",title:"Email addresses become \"display names\" and reach the AI",where:"adapters/email/parser.py",why:"No From name means the address is the name, so it goes to Anthropic and MCP clients, against ADR 0011/0013, and survives consent withdrawal.",fix:"Use a pseudonym (\"a***@gmail.com\" or \"Email customer 123\"); optionally redact phone and email patterns sent to AI."},
+  {id:"SEC-7",sev:"medium",title:"Forget leaves raw data in the dead-letter table; nothing has a retention period",where:"repository.py forget_customer",why:"Failed updates with the customer's name and text stay forever; reply fingerprints are unsalted SHA-256 of guessable text.",fix:"Delete their rejected_updates and keys on forget; scheduled purges; HMAC fingerprints; crypto-shredding once keys exist."},
+  {id:"SEC-8",sev:"medium",title:"Email spoofing check only rejects dmarc=fail",where:"adapters/email/parser.py",why:"A forged From on a domain without DMARC joins a real customer's thread.",fix:"Trust only your provider's Authentication-Results; mark anything short of dmarc=pass as unverified."},
+  {id:"ERR-9",sev:"medium",title:"Background watchers die on unexpected errors and nothing restarts them",where:"cli.py loops, scripts/start.sh",why:"A forget during a triage or an odd Telegram update crashes the watcher; the inbox looks fine but messages stop arriving.",fix:"Turn integrity errors into domain errors; catch, log and back off in loops; supervise children (wait -n) and show \"last import\" in /health."},
+  {id:"ERR-10",sev:"medium",title:"A temporary IMAP error stops the email watcher for good",where:"adapters/email/mailbox.py",why:"\"NO [UNAVAILABLE]\" is treated as permanent.",fix:"Only login failures are permanent; everything else reconnects and retries."},
+  {id:"ARC-1",sev:"medium",title:"The MCP server rebuilds connection, senders and AI client on every tool call",where:"mcp_server.py main()",why:"About 55 ms per call and a fresh Telegram rate limiter per send, which the API fixed earlier (M5).",fix:"Build senders and agent once in main(); use a small pool."},
+  {id:"ARC-9",sev:"medium",title:"Dependency bounds are wrong or open",where:"pyproject.toml, .github/workflows",why:"mcp>=1.20 allows a 1.x that can't run this 2.x code; no upper bounds; no Dependabot; actions pinned by tag.",fix:"mcp>=2.3,<3 and anthropic>=2.17,<3; Dependabot for uv, npm and actions; pin actions to commit SHAs."},
+  {id:"SEC-11",sev:"medium",title:"Desktop alerts show customer names and messages on the lock screen",where:"Kia.tsx",why:"Shop counters, screen sharing and Notification Center history expose customer content.",fix:"Default to \"2 customers are waiting\"; previews as an opt-in."},
+  {id:"ARC-6",sev:"medium",title:"Send and triage logic is written twice in the web app, and already differs",where:"Kia.tsx vs ConversationPane.tsx, TriageCard.tsx",why:"Kia has no unlock path and no field errors; every idempotency fix must be made twice.",fix:"One useReplyDraft hook and one getOrRunTriage helper used by both."},
+  {id:"ERR-12",sev:"low",title:"POST /triage always answers upToDate: true",where:"api/app.py run_triage",why:"If the customer wrote during the run, the screen shows a stale draft as current.",fix:"Compare with the newest customer message after saving."},
+  {id:"ERR-13",sev:"low",title:"\"Waiting\" compares times from two clocks with a strict >",where:"repository.py waiting fence",why:"A customer reply in the same second as ours (or before a fast laptop clock) never counts as waiting.",fix:"Order by message id or ingest sequence, not wall-clock time."},
+  {id:"ERR-14",sev:"low",title:"Cursors ignore filters; the recent list keys on a changing column",where:"conversations.py, repository.py",why:"A cursor from one filter works on another; busy chats jump pages.",fix:"Hash the filters into the cursor scope; carry an as_of bound."},
+  {id:"SEC-9",sev:"low",title:"The Kia launcher pastes the folder path into shell and AppleScript unescaped",where:"desktop/make-kia-app.sh",why:"A folder name with a quote breaks it; a crafted name could run commands.",fix:"Quoted heredoc, AppleScript quoted form of, system directories first in PATH."},
+  {id:"SEC-10",sev:"low",title:"Database errors can write customer values to logs",where:"repository.py, api/errors.py",why:"Integrity errors include the failing values in their detail text.",fix:"Log the error class and SQLSTATE only; a redaction filter for phones and emails."},
+  {id:"SEC-12",sev:"low",title:"Page cursors are unsigned",where:"application/pagination.py",why:"Harmless for one user; with accounts they would let people probe ids.",fix:"Sign with HMAC and add an expiry when logins arrive."},
+  {id:"ARC-10",sev:"low",title:"MCP re-types domain enums; the 4096 limit is written in six places",where:"mcp_server.py, schemas.py, Kia.tsx, replies.py",why:"Change a status or the limit and the copies silently disagree.",fix:"Import Priority, ConversationStatus and MAX_LENGTH from one place."},
+  {id:"ARC-11",sev:"low",title:"PostgresStore is one 1,194-line class behind about 20 ports",where:"adapters/postgres/repository.py",why:"Low cohesion and merge conflicts.",fix:"Split by area (messages, customers, idempotency, triage, stats)."},
+  {id:"ARC-12",sev:"low",title:"The Claude adapter is untyped and detects missing keys by error text",where:"adapters/anthropic/triage_agent.py",why:"Strict mypy checks nothing there; an SDK upgrade can break the text match.",fix:"Use the SDK's typed params and responses; check credentials up front."},
+  {id:"ARC-13",sev:"low",title:"No structured logs, request ids, tracing or metrics",where:"cli.py, api/app.py",why:"AI latency and cost, pool exhaustion and tool errors can't be seen.",fix:"JSON logs with request ids; OpenTelemetry for FastAPI, psycopg and AI calls; split /health into live and ready."},
+  {id:"ARC-14",sev:"low",title:"start.sh runs .env as shell code and misses dead children",where:"scripts/start.sh",why:"A $ or backtick in a value is executed; a crashed watcher goes unnoticed.",fix:"Let Python read .env; wait -n; have the CLI print the agent it chose."},
+  {id:"ARC-15",sev:"low",title:"Docs have drifted",where:"docs/ARCHITECTURE.md, docs/adr",why:"No triage, MCP or Kia in the architecture doc; no ADR for Kia.",fix:"Update the diagrams; add ADRs for Kia and for encryption."},
+  {id:"ARC-16",sev:"low",title:"The riskiest new code has no tests",where:"web/src (2 test files)",why:"Kia's queue, locks and gap check are untested, and the bugs above live there.",fix:"React Testing Library tests for Kia; a concurrency test for triage; a batch query for find_customers."},
+  {id:"DEAD",sev:"low",title:"Small dead code",where:"domain/ports.py HealthCheck; email/parser.py attrs",why:"An unused Protocol and an unused parameter.",fix:"Use HealthCheck for check_health (or delete it); rename attrs to _attrs."}
+];
+const PLAN = [
+  ["Make double sends impossible.","Kia keeps keys and locks per customer with an explicit unlock; honest \"maybe sent\" wording in both screens; one transaction for record + complete with a pending outbox row; never expire unresolved keys; MCP keys bound to the approved draft. (ERR-1, 2, 3, 4, 5, 6)"],
+  ["Put the human approval in the server.","MCP elicitation or propose/confirm for send_reply; the [gap] rule in SendReply; drafts shown beside the box, risky ones flagged. (SEC-1, SEC-2, ARC-4)"],
+  ["Lock the front door.","A per-install token on every API call, cross-site writes refused, a triage budget, quiet notifications. (SEC-3, SEC-4, SEC-11)"],
+  ["Encrypt and hash what identifies people.","Least-privilege database role and FileVault now; then AES-256-GCM envelope encryption for names, phones, emails and chat ids, HMAC blind indexes for lookups, pseudonyms for email names, forget that also clears dead letters, scheduled retention. Decided in a new ADR. (SEC-5, 6, 7, 10)"],
+  ["Make the background work self-healing.","Release database connections during AI calls; triage that can't starve or overwrite newer results; supervised watchers; correct IMAP error classes. (ERR-7 to ERR-11, ARC-1)"],
+  ["Tidy the code and the supply chain.","One send hook in the web app, shared enums and limits, split repository, typed Claude calls, dependency bounds, Dependabot, pinned actions, ESLint, Kia tests, structured logs, updated docs. (ARC-6 to ARC-16)"]
+];
+
+const order = ["critical","high","medium","low"];
+const colours = {critical:"#e5484d",high:"#c2410c",medium:"#f2a516",low:"#6b7280"};
+let filter = "all";
+function renderFindings(){
+  const rows = F.filter(f => filter==="all" || f.sev===filter).sort((a,b)=>order.indexOf(a.sev)-order.indexOf(b.sev));
+  document.getElementById("finds").innerHTML = rows.map(f => `<tr>
+    <td data-l="Severity"><span class="sev ${f.sev}">${esc(f.sev)}</span></td>
+    <td data-l="Finding"><b>${esc(f.title)}</b> <span style="opacity:.6">${esc(f.id)}</span></td>
+    <td data-l="Where"><code>${esc(f.where)}</code></td>
+    <td data-l="Why it matters">${esc(f.why)}</td>
+    <td data-l="Fix">${esc(f.fix)}</td></tr>`).join("") || `<tr><td colspan="5">No findings at this level.</td></tr>`;
+  const counts = order.map(s => [s, F.filter(f=>f.sev===s).length]);
+  document.getElementById("tally").innerHTML = counts.filter(c=>c[1]).map(([s,n]) => `<i style="flex:${n};background:${colours[s]}"></i>`).join("");
+  document.getElementById("fil").innerHTML = [["all",F.length],...counts].map(([s,n]) => `<button type="button" data-s="${s}" aria-pressed="${filter===s}">${s==="all"?"All":s[0].toUpperCase()+s.slice(1)} (${n})</button>`).join("");
+}
+document.getElementById("fil").addEventListener("click", e => { const b = e.target.closest("button"); if(!b) return; filter = b.dataset.s; renderFindings(); });
+renderFindings();
+document.getElementById("planlist").innerHTML = PLAN.map(([t,d]) => `<li><div><b>${esc(t)}</b> ${esc(d)}</div></li>`).join("");
+
+const GLOSS = [
+  ["Port","A Python Protocol in the domain that says what the rules need (send a message), not how."],
+  ["Adapter","The code that does it with a real tool (Telegram HTTP, Postgres SQL, Claude)."],
+  ["Composition root","bootstrap.py: the one place that builds real objects and plugs adapters into ports."],
+  ["Idempotent","Doing it twice has the same effect as doing it once."],
+  ["Keyset pagination","Continue after the last item's (time, id), instead of skipping N rows."],
+  ["Problem Details","The standard JSON error shape from RFC 9457."],
+  ["MCP","Model Context Protocol: a standard way for AI assistants to discover and call an app's tools."],
+  ["Tool annotations","Hints like read-only or destructive that make AI clients ask before risky calls."],
+  ["Prompt injection","Text inside data (a customer message) that tries to give the AI orders."],
+  ["Envelope encryption","Encrypt data with a data key, and encrypt that key with a master key kept outside the database."],
+  ["Blind index","An HMAC of a value, stored beside its encrypted form, so you can still look it up exactly."]
+];
+document.getElementById("gloss").innerHTML = GLOSS.map(([w,d]) => `<tr><td data-l="Word"><b>${esc(w)}</b></td><td data-l="In one sentence">${esc(d)}</td></tr>`).join("");
+}
+</script>
+</body>
+</html>

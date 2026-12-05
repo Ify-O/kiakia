@@ -12,7 +12,6 @@ What the tools return is sent to the assistant's AI provider, so they never retu
 email addresses or the full name a customer gave us (ADR 0011, ADR 0013).
 """
 
-import hashlib
 import logging
 import sys
 from collections.abc import Callable, Iterator
@@ -25,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from kiakia.application.replies import content_key
 from kiakia.bootstrap import Services, app
 from kiakia.config import ConfigError, load_settings
 from kiakia.domain.errors import (
@@ -37,6 +37,7 @@ from kiakia.domain.errors import (
     InvalidQuery,
     NotFound,
     NothingToTriage,
+    SentNotRecorded,
     SourceRejectedRequest,
     SourceUnavailable,
     StorageUnavailable,
@@ -216,16 +217,6 @@ def _suggestion(t: Triage, just_triaged: bool) -> SuggestionOut:
     )
 
 
-def reply_key(conversation_id: int, latest_customer_message_id: int | None, text: str) -> str:
-    """The Idempotency-Key for a reply sent through MCP (ADR 0004, ADR 0013).
-
-    Same conversation + same customer message being answered + same text = same key, so an
-    assistant retrying the call can't send it twice. When the customer writes again, the same
-    text gets a new key (it is a new answer)."""
-    raw = f"{conversation_id}:{latest_customer_message_id}:{text.strip()}"
-    return "mcp-" + hashlib.sha256(raw.encode()).hexdigest()[:40]
-
-
 @contextmanager
 def _tool_errors() -> Iterator[None]:
     """Turn Kiakia's errors into messages that tell the model what to do next."""
@@ -241,10 +232,13 @@ def _tool_errors() -> Iterator[None]:
         raise ToolError(f"{e} The customer has already been answered.") from e
     except (AgentUnavailable, AgentFailed) as e:
         raise ToolError(f"The triage agent couldn't make a suggestion: {e} Draft a reply yourself.") from e
+    except SentNotRecorded as e:
+        raise ToolError(f"{e} Tell the owner it was delivered.") from e
     except IdempotencyConflict as e:
         raise ToolError(
-            f"{e} An earlier send of this reply may still be in progress or may have reached the customer. "
-            "Ask the owner to check the chat before trying again."
+            f"{e} This exact reply may already have reached the customer (an earlier attempt didn't "
+            "confirm). Ask the owner to check the chat. Do NOT retry; if it really didn't arrive, the "
+            "owner can send it from the Kiakia inbox."
         ) from e
     except DeliveryUnknown as e:
         raise ToolError(
@@ -350,10 +344,10 @@ def build_server(
     ) -> SentOut:
         """Send a reply to the customer on their channel (Telegram or email). This messages a real
         person and cannot be undone: only call it after the owner has approved this exact text, with
-        no [gaps] left. Calling it again with the same text does not send it twice."""
+        no [gaps] left. The same text to the same customer is never sent twice: calling
+        again returns the first send (already_sent=true)."""
         with _tool_errors(), open_services() as s:
-            latest = s.store.latest_customer_message_id(conversation_id)
-            result = s.send_reply().run(conversation_id, text, reply_key(conversation_id, latest, text))
+            result = s.send_reply().run(conversation_id, text, content_key(conversation_id, text))
         m = result.message
         return SentOut(
             conversation_id=m.conversation_id,

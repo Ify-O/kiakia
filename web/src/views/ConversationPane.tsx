@@ -5,11 +5,12 @@ import { ConsentBanner } from "../components/ConsentBanner";
 import { TriageCard } from "../components/TriageCard";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { when } from "../lib/format";
+import { DraftStore, newKey as freshKey, sendOutcome } from "../lib/replies";
 import { CATEGORY_LABEL, KIND_LABEL, PLATFORMS, PlatformIcon, PlatformPill } from "../lib/platforms";
 
-/** One draft per conversation. The Idempotency-Key is created once and reused on retries (ADR 0004). */
-export type Draft = { text: string; key: string; locked: boolean };
 const MAX = 4096;
+const LOCKED =
+  "This reply may already have been delivered, so Kiakia won't send it again with the same key. Check the chat on your phone first.";
 
 export function ConversationPane({
   id,
@@ -18,7 +19,7 @@ export function ConversationPane({
   onChanged,
 }: {
   id: number;
-  drafts: Map<number, Draft>;
+  drafts: DraftStore;
   onBack: () => void;
   onChanged: () => void;
 }) {
@@ -37,11 +38,13 @@ export function ConversationPane({
   );
   const [older, setOlder] = useState<Message[]>([]);
   const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
-  const draft = drafts.get(id) ?? { text: "", key: crypto.randomUUID(), locked: false };
-  if (!drafts.has(id)) drafts.set(id, draft);
+  // One draft + Idempotency-Key per conversation, reused on every retry (ADR 0004).
+  const draft = drafts.open(id);
   const [text, setText] = useState(draft.text);
   const [fieldError, setFieldError] = useState("");
-  const [notice, setNotice] = useState<{ kind: "warn" | "bad"; msg: string; offerNewKey?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ kind: "warn" | "bad"; msg: string; offerNewKey?: boolean } | null>(() =>
+    draft.locked ? { kind: "warn", offerNewKey: true, msg: LOCKED } : null,
+  );
   const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -116,6 +119,7 @@ export function ConversationPane({
   function updateText(v: string) {
     setText(v);
     draft.text = v;
+    drafts.set(id, draft);
     setFieldError("");
   }
 
@@ -126,8 +130,7 @@ export function ConversationPane({
     if (!trimmed) return setFieldError("must not be empty or only spaces");
     if (trimmed.length > MAX) return setFieldError(`must be at most ${MAX} characters`);
     if (draft.locked) {
-      return setNotice({ kind: "warn", offerNewKey: true,
-        msg: "This reply may already have been delivered, so Kiakia won't send it again with the same key. Check the chat on your phone first." });
+      return setNotice({ kind: "warn", offerNewKey: true, msg: LOCKED });
     }
     setSending(true);
     setNotice(null);
@@ -146,33 +149,23 @@ export function ConversationPane({
       onChanged();
       celebrateIfAllDone();
     } catch (err) {
-      if (err instanceof ApiProblem) {
-        const fe = err.fieldError("text");
-        if (err.status === 422 && fe) setFieldError(fe);
-        else if (err.kind === "delivery-unknown") {
-          draft.locked = true;
-          setNotice({ kind: "warn", offerNewKey: true,
-            msg: "⚠ We couldn't confirm it was delivered. Check the chat on your phone before sending again." });
-        } else if (err.status === 409) {
-          draft.locked = true;
-          setNotice({ kind: "warn", offerNewKey: true, msg: `⚠ ${err.message}` });
-        } else if (err.status === 502) {
-          setNotice({ kind: "bad", msg: `${err.message} Nothing was sent; your draft is kept.` });
-        } else {
-          setNotice({ kind: "bad", msg: `${err.message} Your draft is kept.` });
-        }
-      } else {
-        // Network problem: we don't know if the request arrived. Retrying with the SAME key is safe.
-        setNotice({ kind: "bad", msg: "Couldn't reach Kiakia. Your draft is kept: press Send again (it's safe, it won't be sent twice)." });
+      // Only an answer that proves nothing went out says "nothing was sent" (lib/replies.ts).
+      const out = sendOutcome(err);
+      if (out.field) return setFieldError(out.field);
+      if (out.lock) {
+        draft.locked = true;
+        drafts.set(id, draft);
       }
+      setNotice({ kind: out.lock ? "warn" : "bad", offerNewKey: out.lock, msg: out.lock ? `⚠ ${out.message}` : out.message });
     } finally {
       setSending(false);
     }
   }
 
   function newKey() {
-    draft.key = crypto.randomUUID();
+    draft.key = freshKey();
     draft.locked = false;
+    drafts.set(id, draft);
     setNotice(null);
     toast("New reply key created. You can send now.");
   }

@@ -3,21 +3,22 @@
     1. validate the text, find the conversation          (422 / 404)
     2. claim the Idempotency-Key                          (replay / 409)
     3. send through the conversation's channel            (502 / 503)
-    4. store the reply, so the customer stops "waiting"
-    5. mark the key as completed with the stored reply
+    4. store the reply AND complete the key, in one transaction
 
 Failures:
 - Definitely NOT sent (channel refused, rate limit, couldn't connect, unsupported channel):
   the key is released, so retrying with the same key is safe.
 - MAYBE sent (DeliveryUnknown, e.g. a timeout after the request left): the key stays
-  "in progress", so a retry gets 409 instead of a possible duplicate. The user should
-  check the chat; the key expires after 24 h.
-- Known gap: if storing (step 4) fails after delivery, the key also stays "in progress"
-  (no duplicate possible), but the reply is missing from our database.
+  "in progress", so a retry gets 409 instead of a possible duplicate. The owner checks the chat.
+- SENT but not stored (step 4 failed after delivery): SentNotRecorded (502 sent-not-recorded).
+  The key stays "in progress" too, and the error says plainly that the customer has it.
+In-progress keys never expire by themselves (review ERR-5): only the owner, by choosing to send
+as new, can make another attempt (a new key).
 """
 
 import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -27,9 +28,13 @@ from kiakia.domain.errors import (
     IdempotencyConflict,
     InvalidInput,
     NotFound,
+    SentNotRecorded,
+    StorageUnavailable,
 )
 from kiakia.domain.models import Channel, ClaimOutcome, StoredMessage
 from kiakia.domain.ports import ConversationQuery, IdempotencyStore, MessageSender, ReplyStore
+
+log = logging.getLogger(__name__)
 
 SCOPE = "replies"
 MAX_LENGTH = 4096  # Telegram's limit, also in openapi.yaml
@@ -45,6 +50,18 @@ def request_fingerprint(conversation_id: int, text: str) -> str:
     """Same conversation + same text = same request (used to detect key reuse)."""
     raw = json.dumps({"conversation": conversation_id, "text": text}, sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def content_key(conversation_id: int, text: str) -> str:
+    """An Idempotency-Key derived from WHAT is sent, for callers that can't keep a key between
+    retries (an AI assistant calling the MCP tool again, ADR 0013).
+
+    Only the conversation and the text: nothing that changes while a retry is in flight (review
+    ERR-4: including the customer's newest message made a retry after "hello??" a new send).
+    So the same text to the same customer is sent once; repeating it within 24 h replays the
+    first send, and after a maybe-delivered failure it stays blocked until the owner checks."""
+    raw = f"{conversation_id}:{text.replace(chr(0), '').strip()}"
+    return "content-" + hashlib.sha256(raw.encode()).hexdigest()[:48]
 
 
 class SendReply:
@@ -93,9 +110,26 @@ class SendReply:
         except DeliveryUnknown:
             raise  # maybe delivered: keep the key locked, so a retry can't send a duplicate
         except Exception:
-            self.keys.release(SCOPE, idempotency_key)  # definitely not delivered: a retry is safe
+            # Definitely not delivered: free the key so a retry is safe. If that fails too, keep the
+            # ORIGINAL error (the key then stays locked, which is safe, just stricter).
+            try:
+                self.keys.release(SCOPE, idempotency_key)
+            except StorageUnavailable:
+                log.warning("Couldn't release Idempotency-Key after a failed send; it stays locked.")
             raise
 
-        stored = self.replies.record_reply(conversation_id, sent.external_message_id, text, sent.sent_at)
-        self.keys.complete(SCOPE, idempotency_key, stored.id)
+        try:
+            stored = self.replies.record_reply(
+                conversation_id,
+                sent.external_message_id,
+                text,
+                sent.sent_at,
+                completes=(SCOPE, idempotency_key),
+            )
+        except Exception as exc:
+            # The customer HAS the reply. Never let this look like "not sent" (review ERR-1).
+            raise SentNotRecorded(
+                "The reply reached the customer, but Kiakia couldn't save it. Don't send it again; "
+                "it will show as unanswered until the customer writes."
+            ) from exc
         return ReplyResult(message=stored, replayed=False)

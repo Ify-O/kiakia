@@ -4,6 +4,7 @@ Kiakia's own errors are mapped to HTTP status codes here, in ONE place:
 - request validation:          400 (query/path/header/malformed body) or 422 (body fields)
 - NotFound -> 404, InvalidCursor -> 400
 - SourceRejectedRequest -> 502 (the channel refused), SourceUnavailable/StorageUnavailable -> 503
+- DeliveryUnknown -> 502 delivery-unknown, SentNotRecorded -> 502 sent-not-recorded (ADR 0004)
 - anything else -> 500 with a generic message; details go to the server log only.
 """
 
@@ -28,6 +29,7 @@ from kiakia.domain.errors import (
     NotFound,
     NothingToTriage,
     RateLimited,
+    SentNotRecorded,
     SourceRejectedRequest,
     SourceUnavailable,
     StorageUnavailable,
@@ -143,6 +145,10 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(IdempotencyConflict)
     async def on_idempotency_conflict(request: Request, exc: IdempotencyConflict) -> JSONResponse:
         return problem(request, 409, "idempotency-key-reused", "Idempotency-Key conflict", str(exc))
+
+    @app.exception_handler(SentNotRecorded)
+    async def on_sent_not_recorded(request: Request, exc: SentNotRecorded) -> JSONResponse:
+        return problem(request, 502, "sent-not-recorded", "Sent, but not saved", str(exc))
 
     @app.exception_handler(DeliveryUnknown)
     async def on_delivery_unknown(request: Request, exc: DeliveryUnknown) -> JSONResponse:

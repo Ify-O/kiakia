@@ -4,6 +4,7 @@ import { celebrate } from "../components/common";
 import { usePolling } from "../hooks/usePolling";
 import { duration, percent, plural, since } from "../lib/format";
 import { PLATFORMS, PlatformIcon, PRIORITY_LABEL, previewText } from "../lib/platforms";
+import { DraftStore, GAP, newKey, sendOutcome } from "../lib/replies";
 
 /**
  * Kia: the desktop assistant (opened by the Kia app on the Desktop, at /#kia).
@@ -11,7 +12,7 @@ import { PLATFORMS, PlatformIcon, PRIORITY_LABEL, previewText } from "../lib/pla
  * She walks the owner through every waiting customer, most important first: what they said, why
  * it matters, and a draft reply from the triage agent (ADR 0011). The owner edits the draft and
  * presses Send; Kia never sends by herself, and refuses to send a reply that still has a [gap].
- * Same API as the inbox, same idempotent replies (ADR 0004). Free and offline: she understands a
+ * Same API as the inbox, same idempotent replies and error rules (ADR 0004, lib/replies.ts). Free and offline: she understands a
  * few plain commands, not free conversation (that would need a paid AI key).
  */
 
@@ -20,12 +21,12 @@ type Case = {
   conv: Conversation;
   messages: Message[]; // oldest first
   triage: Triage | null; // null = triage is off or failed: the owner writes the reply
-  key: string; // Idempotency-Key for this reply, reused on retries
+  key: string; // Idempotency-Key for this reply, reused on retries, kept per customer in `drafts`
   locked: boolean; // maybe delivered: don't send again with this key
 };
 
-const GAP = /\[[^\]\n]{1,40}\]/;
 const MAX = 4096;
+const LOCKED = "That reply may already have reached the customer, so I won't send it again. Check the chat on your phone first.";
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -56,6 +57,10 @@ export function Kia() {
   const [command, setCommand] = useState("");
   const [alerts, setAlerts] = useState(() => ("Notification" in window ? Notification.permission : "denied"));
   const skipped = useRef(new Set<number>());
+  // Key, lock and text per customer: skipping someone and coming back (or reloading) must never
+  // give a "maybe delivered" reply a new key (review ERR-2).
+  const drafts = useRef(new DraftStore("kiakia.kia.draft."));
+  const currentId = useRef<number | null>(null);
   const seen = useRef<Set<number> | null>(null);
   const greeted = useRef(false);
   const justSent = useRef(false);
@@ -115,6 +120,7 @@ export function Kia() {
     if (current && queue.some((c) => c.id === current.conv.id)) return;
     if (current) {
       say(`${current.conv.contact.displayName} was answered somewhere else. Moving on.`);
+      currentId.current = null;
       setCurrent(null);
       return;
     }
@@ -136,8 +142,12 @@ export function Kia() {
         }).then(unwrap),
         loadTriage(conv.id),
       ]);
-      setCurrent({ conv, messages: [...msgs.data].reverse(), triage, key: crypto.randomUUID(), locked: false });
-      setDraft(triage?.suggestedReply ?? "");
+      const saved = drafts.current.open(conv.id, triage?.suggestedReply ?? "");
+      const text = saved.text || (triage?.suggestedReply ?? "");
+      currentId.current = conv.id;
+      setCurrent({ conv, messages: [...msgs.data].reverse(), triage, key: saved.key, locked: saved.locked });
+      setDraft(text);
+      if (saved.locked) say(`⚠ ${conv.contact.displayName}: ${LOCKED}`);
       window.setTimeout(() => box.current?.focus(), 50);
     } catch {
       say("I couldn't open that chat. I'll try again in a few seconds.");
@@ -159,47 +169,68 @@ export function Kia() {
       box.current?.focus();
       return say(`Please fill in ${gap[0]} first. I never guess prices, stock or dates.`);
     }
-    if (current.locked) {
-      return say("That reply may already have reached the customer, so I won't send it again. Check the chat on your phone first.");
-    }
-    const { conv } = current;
+    if (current.locked) return say(LOCKED);
+    const { conv, key } = current;
     setBusy("sending");
     try {
       const result = await api.POST("/v1/conversations/{conversationId}/replies", {
-        params: { path: { conversationId: conv.id }, header: { "Idempotency-Key": current.key } },
+        params: { path: { conversationId: conv.id }, header: { "Idempotency-Key": key } },
         body: { text },
       });
       unwrap(result);
       const replayed = result.response.headers.get("Idempotent-Replayed") === "true";
       say(text, "me");
       say(replayed ? "That was already sent before, so I didn't send it twice." : `✓ Sent to ${conv.contact.displayName} on ${PLATFORMS[conv.channel].label}.`);
+      drafts.current.delete(conv.id);
       justSent.current = true;
       await waiting.refresh(); // so the next pick doesn't see this customer as still waiting
-      setCurrent(null);
-      setDraft("");
-    } catch (err) {
-      if (err instanceof ApiProblem && (err.kind === "delivery-unknown" || err.status === 409)) {
-        setCurrent({ ...current, locked: true });
-        say(`⚠ ${err.message} Check the chat on your phone before sending again.`);
-      } else if (err instanceof ApiProblem) {
-        say(`${err.message} Nothing was sent; your reply is kept.`);
-      } else {
-        say("I couldn't reach Kiakia. Your reply is kept: press Send again (it won't be sent twice).");
+      setCurrent((c) => (c?.conv.id === conv.id ? null : c));
+      if (currentId.current === conv.id) {
+        currentId.current = null;
+        setDraft("");
       }
+    } catch (err) {
+      // Only an answer that proves nothing went out says "nothing was sent" (review ERR-1).
+      const out = sendOutcome(err);
+      if (out.lock) {
+        const saved = drafts.current.get(conv.id);
+        if (saved) drafts.current.set(conv.id, { ...saved, locked: true });
+        setCurrent((c) => (c?.conv.id === conv.id ? { ...c, locked: true } : c));
+      }
+      say(out.lock ? `⚠ ${out.message}` : out.message);
     } finally {
       setBusy("");
     }
   }
 
-  async function askAgain() {
+  /** Change the reply text, and remember it for this customer. */
+  function updateDraft(text: string) {
+    setDraft(text);
+    const id = currentId.current;
+    const saved = id === null ? undefined : drafts.current.get(id);
+    if (id !== null && saved) drafts.current.set(id, { ...saved, text });
+  }
+
+  /** The owner checked the chat: the reply didn't arrive. Only now may it get a new key. */
+  function sendAsNew() {
     if (!current) return;
+    const id = current.conv.id;
+    const fresh = { text: draft, key: newKey(), locked: false };
+    drafts.current.set(id, fresh);
+    setCurrent((c) => (c?.conv.id === id ? { ...c, key: fresh.key, locked: false } : c));
+    say("OK, you checked it didn't arrive. You can send it now as a new message.");
+  }
+
+  async function askAgain() {
+    if (!current || busy) return;
+    const id = current.conv.id;
     setBusy("thinking");
     try {
       const fresh = unwrap(await api.POST("/v1/conversations/{conversationId}/triage", {
-        params: { path: { conversationId: current.conv.id } },
+        params: { path: { conversationId: id } },
       }));
-      setCurrent({ ...current, triage: fresh });
-      setDraft(fresh.suggestedReply);
+      setCurrent((c) => (c?.conv.id === id ? { ...c, triage: fresh } : c));
+      if (currentId.current === id) updateDraft(fresh.suggestedReply);
     } catch (err) {
       say(err instanceof ApiProblem ? `I couldn't make a new suggestion: ${err.message}` : "I couldn't reach Kiakia.");
     } finally {
@@ -211,6 +242,7 @@ export function Kia() {
     if (!current) return;
     skipped.current.add(current.conv.id);
     say(`Skip ${current.conv.contact.displayName} for now`, "me");
+    currentId.current = null;
     setCurrent(null);
     if (!queue.some((c) => !skipped.current.has(c.id))) {
       say(`You've skipped everyone who's waiting. Type "back" to go through them again.`);
@@ -221,11 +253,13 @@ export function Kia() {
     const text = raw.trim();
     if (!text) return;
     say(text, "me");
+    if (busy) return say("One moment, I'm still busy with this customer.");
     const t = text.toLowerCase();
     const byName = queue.find((c) => t.includes(c.contact.displayName.toLowerCase()) ||
       (c.contact.username && t.includes(c.contact.username.toLowerCase())));
     if (byName) {
       skipped.current.delete(byName.id);
+      currentId.current = null;
       setCurrent(null);
       return void open(byName);
     }
@@ -326,10 +360,17 @@ export function Kia() {
             <form onSubmit={(e) => void send(e)}>
               <label htmlFor="kia-draft" className="muted">My suggestion: edit it, then send</label>
               <textarea id="kia-draft" ref={box} value={draft} rows={4} maxLength={MAX}
-                onChange={(e) => setDraft(e.target.value)} onKeyDown={onDraftKey} />
+                onChange={(e) => updateDraft(e.target.value)} onKeyDown={onDraftKey} />
               {gap && <p className="hint">✎ Fill in <b>{gap[0]}</b> before sending.</p>}
+              {current.locked && (
+                <div className="notice show warn" role="alert">
+                  ⚠ {LOCKED}
+                  <br />
+                  <button type="button" onClick={sendAsNew}>I checked: it didn't arrive. Send as a new message</button>
+                </div>
+              )}
               <div className="kia-actions">
-                <button type="submit" className="btn ok" disabled={busy !== "" || !draft.trim()}>
+                <button type="submit" className="btn ok" disabled={busy !== "" || current.locked || !draft.trim()}>
                   {busy === "sending" ? "Sending…" : "Send ⌘↵"}
                 </button>
                 <button type="button" className="btn" disabled={busy !== ""} onClick={() => void askAgain()}>

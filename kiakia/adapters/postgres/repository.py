@@ -19,7 +19,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from kiakia.domain.errors import ConcurrentChange, StorageUnavailable
+from kiakia.domain.errors import ConcurrentChange, IdempotencyConflict, StorageUnavailable
 from kiakia.domain.models import (
     Category,
     Channel,
@@ -880,9 +880,15 @@ class PostgresStore:
     # ---------- ReplyStore ----------
 
     def record_reply(
-        self, conversation_id: int, external_message_id: str, text: str, sent_at: datetime
+        self,
+        conversation_id: int,
+        external_message_id: str,
+        text: str,
+        sent_at: datetime,
+        completes: tuple[str, str] | None = None,
     ) -> StoredMessage:
-        """Store an outgoing reply and mark the conversation as answered, in one transaction."""
+        """Store an outgoing reply, mark the conversation as answered and (if given) complete its
+        Idempotency-Key: all in ONE transaction, so they can't get out of step (ADR 0004)."""
         with self._conn.transaction(), self._conn.cursor() as cur:
             cur.execute(
                 "SELECT channel, external_chat_id FROM conversations WHERE id = %s", (conversation_id,)
@@ -893,6 +899,15 @@ class PostgresStore:
             )
             stored = _stored(_one(cur))
             cur.execute(_TOUCH_OUTBOUND, (sent_at, conversation_id))
+            if completes is not None:
+                scope, key = completes
+                cur.execute(
+                    """UPDATE idempotency_keys SET status = 'completed', message_id = %s, completed_at = now()
+                       WHERE scope = %s AND key = %s AND status = 'in_progress'""",
+                    (stored.id, scope, key),
+                )
+                if cur.rowcount != 1:  # roll back: the key was never claimed, or already used
+                    raise IdempotencyConflict(f"Idempotency-Key {key!r} is not in progress")
         return stored
 
     def get_message(self, message_id: int) -> StoredMessage | None:
@@ -905,11 +920,13 @@ class PostgresStore:
 
     def claim(self, scope: str, key: str, request_hash: str) -> IdempotencyClaim:
         with self._conn.transaction(), self._conn.cursor() as cur:
-            # An expired key is forgotten, so it can be used again.
+            # Sweep COMPLETED keys older than the TTL (all of them, not only this one: random UI
+            # keys are never reused, so a per-key cleanup would let the table grow forever).
+            # In-progress keys are kept: that reply may have reached the customer (review ERR-5).
             cur.execute(
-                "DELETE FROM idempotency_keys WHERE scope = %s AND key = %s "
-                "AND created_at < now() - %s::interval",
-                (scope, key, IDEMPOTENCY_TTL),
+                "DELETE FROM idempotency_keys "
+                "WHERE status = 'completed' AND created_at < now() - %s::interval",
+                (IDEMPOTENCY_TTL,),
             )
             # Atomic "first one wins": a concurrent identical claim waits on the primary key.
             cur.execute(
@@ -931,14 +948,6 @@ class PostgresStore:
         if status == "in_progress":
             return IdempotencyClaim(ClaimOutcome.IN_PROGRESS)
         return IdempotencyClaim(ClaimOutcome.REPLAY, message_id=message_id)
-
-    def complete(self, scope: str, key: str, message_id: int) -> None:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                """UPDATE idempotency_keys SET status = 'completed', message_id = %s, completed_at = now()
-                   WHERE scope = %s AND key = %s""",
-                (message_id, scope, key),
-            )
 
     def release(self, scope: str, key: str) -> None:
         with self._conn.cursor() as cur:
