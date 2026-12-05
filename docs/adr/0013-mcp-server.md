@@ -33,8 +33,9 @@ the REST API: few tools, each one a whole job; short outputs; errors that say wh
   | `find_customers` | search customers by name, with their conversations | no |
   | `inbox_stats` | waiting count, response rate, median first-response time | no |
 
-- **Tool annotations** tell the assistant what is safe: the read tools are `readOnlyHint`; nothing
-  is `destructiveHint` or `openWorldHint`, because no tool reaches outside Kiakia any more.
+- **Tool annotations** tell the assistant what is safe: the read tools are `readOnlyHint`.
+  `propose_reply` is `destructiveHint` only because a new proposal replaces the old one (nothing is
+  sent). `get_suggested_reply` is `openWorldHint` because triaging may call the AI provider.
 - **Structured output.** Every tool returns typed data (an output schema and `structuredContent`),
   plus the same data as text for clients that only show text.
 - **No double sends.** The assistant can't send, so it can't send twice. A repeated `propose_reply`
@@ -44,6 +45,9 @@ the REST API: few tools, each one a whole job; short outputs; errors that say wh
   as ISO dates.
 - **Errors the model can act on.** Domain errors become tool errors with a next step, e.g.
   "Conversation 99 does not exist. Use list_waiting_conversations to find the right id."
+  Anything unexpected becomes one fixed message ("Something went wrong inside Kiakia...") and is
+  logged to stderr with redaction, so driver or SQL text never reaches the assistant's provider.
+  Fields use the domain enums (`Channel`, `ConversationStatus`) so the schema lists allowed values.
 - **Demo mode works** (`KIAKIA_DEMO=1`): the assistant sees the fake customers.
 
 ## Privacy and safety (NDPA 2023, ADR 0007)

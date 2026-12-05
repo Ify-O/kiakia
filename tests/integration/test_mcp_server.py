@@ -104,7 +104,8 @@ def test_tools_say_what_is_safe(server):
     for name in ("list_waiting_conversations", "read_conversation", "find_customers", "inbox_stats"):
         assert tools[name].annotations.read_only_hint is True
     propose = tools["propose_reply"].annotations
-    assert propose.destructive_hint is False and propose.open_world_hint is False
+    # destructive only because a new proposal replaces the old one; nothing is sent
+    assert propose.destructive_hint is True and propose.open_world_hint is False
     assert all(t.output_schema and t.description for t in tools.values())
 
 
@@ -207,3 +208,17 @@ def test_inbox_stats(server):
     s = data(result)
     assert s["waiting"] == 2 and s["customers"] == 3 and s["conversations"] == 3
     assert s["oldest_waiting_minutes"] == 60
+
+
+def test_unexpected_errors_give_a_fixed_message_without_internals(server, monkeypatch):
+    from kiakia import mcp_server
+
+    def boom(*_a, **_k):
+        raise RuntimeError("password=hunter2 host=db.internal")
+
+    monkeypatch.setattr(mcp_server, "_conversation", boom)  # runs after the database is released
+    (result,) = call(server, ("list_waiting_conversations", {}))
+    assert result.is_error
+    text = result.content[0].text
+    assert "hunter2" not in text and "db.internal" not in text
+    assert "Something went wrong" in text
