@@ -25,7 +25,10 @@ Then open http://localhost:5173. Ctrl+C stops everything.
 
 - **Live messages:** `uv run python -m kiakia.cli watch` keeps listening to Telegram (long polling),
   and `watch --channel email` checks the email inbox every 10 s (see "Email channel" below),
-  so new messages appear in the inbox within seconds. The start script runs both for you.
+  so new messages appear in the inbox within seconds. The start script runs both for you, and
+  restarts a watcher or the triage agent if it stops (after 5 s, then up to 60 s). It reads `.env`
+  through Python (`kiakia start-env`), never as shell code, and stops everything if the API or the
+  web app dies.
 - **Demo mode** ([ADR 0008](docs/adr/0008-demo-mode.md)): `KIAKIA_DEMO=1` with a database whose name
   ends in `demo` (the script creates `kiakia_demo`). `seed-demo` resets and fills it.
   `import` and `watch` are disabled, and the web app shows a 🎬 ribbon.
@@ -235,7 +238,8 @@ Then open <http://localhost:8000/docs> to browse and try the API (it shows `open
 | `GET /v1/customers`, `GET /v1/customers/{id}` | The customer list (search, consent filters) and one customer with their consent history |
 | `POST /v1/customers/{id}/consent` | Record that we asked, or the customer's YES / NO / withdrawal (details only with a YES) |
 | `GET /v1/stats` | Dashboard numbers for a period: response rate, typical reply time, per platform, per category |
-| `GET /health` | API + database health |
+| `GET /health` | API + database health (same as `/health/ready`) |
+| `GET /health/live` | the API process answers (no database call) |
 
 Lint the contract: `npx @redocly/cli@2.83.0 lint openapi.yaml` (Node 22, see `.nvmrc`).
 

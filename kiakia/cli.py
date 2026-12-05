@@ -15,6 +15,7 @@ for ready-made use cases, so the future web API can reuse the same wiring.
 
 import argparse
 import logging
+import shlex
 import sys
 import time
 from contextlib import ExitStack
@@ -23,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from kiakia.application.import_messages import ImportMessages
 from kiakia.application.triage import TriageWaiting
 from kiakia.application.watch import WatchMessages
-from kiakia.bootstrap import app
+from kiakia.bootstrap import app, default_agent
 from kiakia.config import ConfigError, Settings, load_settings
 from kiakia.demo_seed import seed
 from kiakia.domain.errors import AgentUnavailable, KiakiaError, SourceRejectedRequest, StorageUnavailable
@@ -191,6 +192,40 @@ def cmd_stats(args: argparse.Namespace) -> None:
         print(f"  {kind.value:9} {n}")
 
 
+def agent_label(settings: Settings) -> str:
+    """Which triage agent this setup uses, in words for start.sh (review ARC-14)."""
+    agent = default_agent(settings)
+    if agent is None:
+        return "off"
+    if not agent.paid:
+        return "free rule-based agent, offline"
+    if not getattr(agent, "has_credentials", True):
+        return f"{agent.name}: not signed in, run `ant auth login` or set ANTHROPIC_API_KEY"
+    return f"Claude ({agent.name})"
+
+
+def cmd_start_env(args: argparse.Namespace) -> None:
+    """What scripts/start.sh needs from the settings, as shell-quoted lines it can `eval` safely.
+
+    start.sh used to `source .env`, which runs the file as shell code: a $ or a backtick in a
+    password was executed (review ARC-14). Now Python reads and checks .env, and the values come
+    back quoted. Only these few are printed, and none are exported to child processes.
+    """
+    settings = load_settings(require_telegram=False)
+    if args.demo:
+        settings = settings.model_copy(update={"demo_mode": True, "db_name": "kiakia_demo"})
+    values = {
+        "POSTGRES_USER": settings.db_user,
+        "POSTGRES_PASSWORD": settings.db_password.get_secret_value(),
+        "POSTGRES_DB": settings.db_name,
+        "POSTGRES_PORT": str(settings.db_port),
+        "EMAIL_ADDRESS": settings.email_address,
+        "KIAKIA_AGENT": agent_label(settings),
+    }
+    for name, value in values.items():
+        print(f"{name}={shlex.quote(value)}")
+
+
 def cmd_secure_data(args: argparse.Namespace) -> None:
     """Idempotent; scripts/start.sh runs it on every start (ADR 0014)."""
     settings = load_settings(require_telegram=False)
@@ -224,6 +259,9 @@ def main(argv: list[str] | None = None) -> int:
         func=cmd_seed_demo
     )
     sub.add_parser("stats", help="what's in the database").set_defaults(func=cmd_stats)
+    p_env = sub.add_parser("start-env", help="for scripts/start.sh: checked settings as shell-quoted lines")
+    p_env.add_argument("--demo", action="store_true")
+    p_env.set_defaults(func=cmd_start_env)
     sub.add_parser(
         "secure-data", help="encrypt details stored before ADR 0014 and delete expired records"
     ).set_defaults(func=cmd_secure_data)

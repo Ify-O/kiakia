@@ -46,12 +46,14 @@ from kiakia.domain.errors import (
     TriageInProgress,
 )
 from kiakia.domain.models import (
+    Category,
     ConversationFilter,
     ConversationSort,
     ConversationStatus,
     ConversationSummary,
     CustomerFilter,
     Direction,
+    Priority,
     StoredMessage,
     Triage,
 )
@@ -86,11 +88,11 @@ class ConversationOut(BaseModel):
     id: int
     customer: str = Field(description="The customer's display name on their platform.")
     channel: str
-    status: Literal["waiting", "answered", "resolved"]
-    priority: Literal["urgent", "high", "normal", "low"] | None = Field(
+    status: ConversationStatus  # the domain's own enums, not copies (review ARC-10)
+    priority: Priority | None = Field(
         description="From the triage agent; null if not triaged since the customer last wrote."
     )
-    category: str | None
+    category: Category | None
     waiting_minutes: int | None = Field(description="How long the customer has waited; null if not waiting.")
     waiting_since: datetime | None
     unanswered_messages: int
@@ -119,9 +121,9 @@ class ConversationWithMessages(BaseModel):
 
 class SuggestionOut(BaseModel):
     conversation_id: int
-    priority: Literal["urgent", "high", "normal", "low"]
+    priority: Priority
     reason: str
-    category: str
+    category: Category
     suggested_reply: str = Field(description="A draft. The owner must approve it (and fill any [gaps]).")
     agent: str = Field(description="'rules' (free, offline), 'demo', or the Claude model that wrote it.")
     triaged_at: datetime
@@ -190,9 +192,9 @@ def _conversation(c: ConversationSummary, now: datetime) -> ConversationOut:
         id=c.id,
         customer=c.contact_name,
         channel=c.channel.value,
-        status=c.status.value,
-        priority=c.priority.value if c.priority else None,
-        category=c.category.value if c.category else None,
+        status=c.status,
+        priority=c.priority,
+        category=c.category,
         waiting_minutes=_minutes(c.waiting_since, now),
         waiting_since=c.waiting_since,
         unanswered_messages=c.unanswered_count,
@@ -214,9 +216,9 @@ def _suggestion(t: Triage, just_triaged: bool) -> SuggestionOut:
     d = t.decision
     return SuggestionOut(
         conversation_id=t.conversation_id,
-        priority=d.priority.value,
+        priority=d.priority,
         reason=d.reason,
-        category=d.category.value,
+        category=d.category,
         suggested_reply=d.suggested_reply,
         agent=t.agent,
         triaged_at=t.created_at,

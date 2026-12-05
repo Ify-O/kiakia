@@ -1,4 +1,5 @@
 # Runs on every push and pull request: API contract lint, code lint, type check, migrations and all tests.
+# Actions are pinned to a commit (a tag can be moved to other code); Dependabot proposes updates.
 name: CI
 
 on:
@@ -34,10 +35,10 @@ jobs:
       POSTGRES_PORT: "55432"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Node (version from .nvmrc)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
 
@@ -45,7 +46,7 @@ jobs:
         run: npx --yes @redocly/cli@2.83.0 lint openapi.yaml
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
 
       - name: Install Python and dependencies (exactly as in uv.lock)
         run: uv sync --locked
@@ -72,10 +73,10 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Node (version from .nvmrc)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm

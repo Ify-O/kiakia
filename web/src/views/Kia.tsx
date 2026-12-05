@@ -6,7 +6,8 @@ import { ProposalCard } from "../components/ProposalCard";
 import { usePolling } from "../hooks/usePolling";
 import { duration, percent, plural, since } from "../lib/format";
 import { PLATFORMS, PlatformIcon, PRIORITY_LABEL, previewText } from "../lib/platforms";
-import { DraftStore, GAP, newKey, sendOutcome } from "../lib/replies";
+import { DraftStore, GAP, MAX_REPLY_LENGTH, replyProblem, sendDraft, unlockWithNewKey } from "../lib/replies";
+import { runTriage, upToDateTriage } from "../lib/triage";
 
 /**
  * Kia: the desktop assistant (opened by the Kia app on the Desktop, at /#kia).
@@ -29,7 +30,6 @@ type Case = {
   locked: boolean; // maybe delivered: don't send again with this key
 };
 
-const MAX = 4096;
 const PREVIEWS_KEY = "kiakia.kia.alertPreviews";
 
 function readFlag(key: string): boolean {
@@ -52,22 +52,6 @@ const LOCKED = "That reply may already have reached the customer, so I won't sen
 function greeting(): string {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
-}
-
-async function loadTriage(conversationId: number): Promise<Triage | null> {
-  const path = { params: { path: { conversationId } } };
-  try {
-    const saved = unwrap(await api.GET("/v1/conversations/{conversationId}/triage", path));
-    if (saved.upToDate) return saved;
-  } catch (err) {
-    if (!(err instanceof ApiProblem && err.status === 404)) throw err;
-  }
-  try {
-    return unwrap(await api.POST("/v1/conversations/{conversationId}/triage", path));
-  } catch (err) {
-    if (err instanceof ApiProblem) return null; // triage off (503), agent failed (502), not waiting or already running (409)
-    throw err;
-  }
 }
 
 export function Kia() {
@@ -172,7 +156,7 @@ export function Kia() {
         api.GET("/v1/conversations/{conversationId}/messages", {
           params: { path: { conversationId: conv.id }, query: { limit: 12 } },
         }).then(unwrap),
-        loadTriage(conv.id),
+        upToDateTriage(conv.id),
       ]);
       const saved = drafts.current.open(conv.id); // the owner's own text only: suggestions stay beside it
       currentId.current = conv.id;
@@ -193,41 +177,32 @@ export function Kia() {
     e?.preventDefault();
     if (!current || busy) return;
     const text = draft.trim();
-    const gap = GAP.exec(text);
-    if (!text) return say("The reply is empty. Write something first.");
-    if (text.length > MAX) return say(`That's too long: at most ${MAX} characters.`);
-    if (gap) {
+    const problem = replyProblem(text);
+    if (problem?.gap) {
       box.current?.focus();
-      return say(`Please fill in ${gap[0]} first. I never guess prices, stock or dates.`);
+      return say(`Please fill in ${problem.gap} first. I never guess prices, stock or dates.`);
     }
+    if (problem) return say(text ? `That's too long: at most ${MAX_REPLY_LENGTH} characters.` : "The reply is empty. Write something first.");
     if (current.locked) return say(LOCKED);
-    const { conv, key } = current;
+    const { conv } = current;
     setBusy("sending");
     try {
-      const result = await api.POST("/v1/conversations/{conversationId}/replies", {
-        params: { path: { conversationId: conv.id }, header: { "Idempotency-Key": key } },
-        body: { text },
-      });
-      unwrap(result);
-      const replayed = result.response.headers.get("Idempotent-Replayed") === "true";
-      say(text, "me");
-      say(replayed ? "That was already sent before, so I didn't send it twice." : `✓ Sent to ${conv.contact.displayName} on ${PLATFORMS[conv.channel].label}.`);
-      drafts.current.delete(conv.id);
-      justSent.current = true;
-      await waiting.refresh(); // so the next pick doesn't see this customer as still waiting
-      setCurrent((c) => (c?.conv.id === conv.id ? null : c));
-      if (currentId.current === conv.id) {
-        currentId.current = null;
-        setDraft("");
+      const result = await sendDraft(drafts.current, conv.id, text); // the same send as the inbox
+      if (result.ok) {
+        say(text, "me");
+        say(result.replayed ? "That was already sent before, so I didn't send it twice." : `✓ Sent to ${conv.contact.displayName} on ${PLATFORMS[conv.channel].label}.`);
+        justSent.current = true;
+        await waiting.refresh(); // so the next pick doesn't see this customer as still waiting
+        setCurrent((c) => (c?.conv.id === conv.id ? null : c));
+        if (currentId.current === conv.id) {
+          currentId.current = null;
+          setDraft("");
+        }
+        return;
       }
-    } catch (err) {
       // Only an answer that proves nothing went out says "nothing was sent" (review ERR-1).
-      const out = sendOutcome(err);
-      if (out.lock) {
-        const saved = drafts.current.get(conv.id);
-        if (saved) drafts.current.set(conv.id, { ...saved, locked: true });
-        setCurrent((c) => (c?.conv.id === conv.id ? { ...c, locked: true } : c));
-      }
+      const out = result.outcome;
+      if (out.lock) setCurrent((c) => (c?.conv.id === conv.id ? { ...c, locked: true } : c));
       say(out.lock ? `⚠ ${out.message}` : out.message);
     } finally {
       setBusy("");
@@ -252,8 +227,7 @@ export function Kia() {
   function sendAsNew() {
     if (!current) return;
     const id = current.conv.id;
-    const fresh = { text: draft, key: newKey(), locked: false };
-    drafts.current.set(id, fresh);
+    const fresh = unlockWithNewKey(drafts.current, id, draft);
     setCurrent((c) => (c?.conv.id === id ? { ...c, key: fresh.key, locked: false } : c));
     say("OK, you checked it didn't arrive. You can send it now as a new message.");
   }
@@ -263,9 +237,7 @@ export function Kia() {
     const id = current.conv.id;
     setBusy("thinking");
     try {
-      const fresh = unwrap(await api.POST("/v1/conversations/{conversationId}/triage", {
-        params: { path: { conversationId: id } },
-      }));
+      const fresh = await runTriage(id);
       setCurrent((c) => (c?.conv.id === id ? { ...c, triage: fresh } : c));
     } catch (err) {
       say(err instanceof ApiProblem ? `I couldn't make a new suggestion: ${err.message}` : "I couldn't reach Kiakia.");
@@ -410,7 +382,7 @@ export function Kia() {
             <ProposalCard conversationId={current.conv.id} onUse={adopt} />
             <form onSubmit={(e) => void send(e)}>
               <label htmlFor="kia-draft" className="muted">Your reply</label>
-              <textarea id="kia-draft" ref={box} value={draft} rows={4} maxLength={MAX}
+              <textarea id="kia-draft" ref={box} value={draft} rows={4} maxLength={MAX_REPLY_LENGTH}
                 onChange={(e) => updateDraft(e.target.value)} onKeyDown={onDraftKey} />
               {gap && <p className="hint">✎ Fill in <b>{gap[0]}</b> before sending.</p>}
               {current.locked && (

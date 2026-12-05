@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.8.0
+  version: 1.9.0
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -16,7 +16,9 @@ info:
     - Fields that can be empty are marked nullable (`type: [string, "null"]`); they're always
       present in responses, never omitted.
     - Every `/v1` call needs the install's token in `X-Kiakia-Token`, and calls from other websites
-      are refused (401 / 403). `/health` is open.
+      are refused (401 / 403). `/health`, `/health/live` and `/health/ready` are open.
+      Every response carries an `X-Request-Id` (yours, if you send a short plain one), which
+      also appears in the server's log lines for that request.
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -691,6 +693,36 @@ paths:
                 $ref: "#/components/schemas/Health"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /health/ready:
+    get:
+      operationId: getReadiness
+      security: []
+      tags: [Health]
+      summary: Ready to work
+      description: "Same as `/health`: `200` when the API and its database work; `503` when the database is unreachable."
+      responses:
+        "200":
+          description: Everything works.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /health/live:
+    get:
+      operationId: getLiveness
+      security: []
+      tags: [Health]
+      summary: The process answers
+      description: "`200` whenever the API process runs. Doesn't call the database, so a database outage doesn't make it fail."
+      responses:
+        "200":
+          description: The API process runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
 
 components:
   securitySchemes:

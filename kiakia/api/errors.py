@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from kiakia.domain.drafts import MAX_LENGTH
 from kiakia.domain.errors import (
     AgentFailed,
     AgentUnavailable,
@@ -49,7 +50,7 @@ _FIELD_NAMES = {"idempotency-key": "Idempotency-Key"}
 _FRIENDLY = {
     ("text", "string_pattern_mismatch"): "must not be empty or only spaces",
     ("text", "string_too_short"): "must not be empty",
-    ("text", "string_too_long"): "must be at most 4096 characters",
+    ("text", "string_too_long"): f"must be at most {MAX_LENGTH} characters",
     ("text", "missing"): "is required",
     ("Idempotency-Key", "missing"): "is required (send a unique value per reply, e.g. a UUID)",
     ("Idempotency-Key", "string_pattern_mismatch"): "may only contain letters, digits, '-' and '_'",

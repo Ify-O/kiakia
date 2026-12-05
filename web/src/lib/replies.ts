@@ -1,4 +1,4 @@
-import { ApiProblem } from "../api/client";
+import { api, ApiProblem, unwrap } from "../api/client";
 
 /**
  * Sending replies safely (ADR 0004), shared by the inbox and Kia so they can't drift apart.
@@ -135,3 +135,65 @@ function safeSession(): Storage | undefined {
 
 /** A gap the owner must fill before sending, like [price] (the triage drafts use these). */
 export const GAP = /\[[^\]\n]{1,40}\]/;
+
+/** Telegram's limit, and the contract's (ReplyCreate.text maxLength). The one copy in the web app. */
+export const MAX_REPLY_LENGTH = 4096;
+
+/** The contract's rules for a reply, checked before the network; null = fine to send. */
+export function replyProblem(text: string): { message: string; gap?: string } | null {
+  const trimmed = text.trim();
+  if (!trimmed) return { message: "must not be empty or only spaces" };
+  if (trimmed.length > MAX_REPLY_LENGTH) return { message: `must be at most ${MAX_REPLY_LENGTH} characters` };
+  const gap = GAP.exec(trimmed);
+  if (gap) return { message: `fill in ${gap[0]} first`, gap: gap[0] };
+  return null;
+}
+
+export type SendResult =
+  | { ok: true; replayed: boolean }
+  | { ok: false; outcome: SendOutcome };
+
+/** Posts one reply; resolves with whether the server replayed an earlier send. Throws on errors. */
+export type PostReply = (conversationId: number, key: string, text: string) => Promise<{ replayed: boolean }>;
+
+const postReply: PostReply = async (conversationId, key, text) => {
+  const result = await api.POST("/v1/conversations/{conversationId}/replies", {
+    params: { path: { conversationId }, header: { "Idempotency-Key": key } },
+    body: { text },
+  });
+  unwrap(result);
+  return { replayed: result.response.headers.get("Idempotent-Replayed") === "true" };
+};
+
+/**
+ * Send the conversation's draft, the ONE way both the inbox and Kia do it (review ARC-6).
+ * Uses the draft's key (so retries are safe), deletes the draft when it went, and locks it when
+ * it may have gone. The caller only shows the result. A locked draft is never sent.
+ */
+export async function sendDraft(
+  drafts: DraftStore,
+  conversationId: number,
+  text: string,
+  post: PostReply = postReply,
+): Promise<SendResult> {
+  const draft = drafts.open(conversationId, text);
+  if (draft.locked) {
+    return { ok: false, outcome: { delivery: "maybe-sent", lock: true, message: "This reply may already have been delivered." } };
+  }
+  try {
+    const { replayed } = await post(conversationId, draft.key, text.trim());
+    drafts.delete(conversationId);
+    return { ok: true, replayed };
+  } catch (err) {
+    const outcome = sendOutcome(err);
+    if (outcome.lock) drafts.set(conversationId, { ...draft, text, locked: true });
+    return { ok: false, outcome };
+  }
+}
+
+/** The owner checked the chat and the reply didn't arrive: only now does it get a new key. */
+export function unlockWithNewKey(drafts: DraftStore, conversationId: number, text: string): Draft {
+  const fresh = { text, key: newKey(), locked: false };
+  drafts.set(conversationId, fresh);
+  return fresh;
+}

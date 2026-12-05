@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import anthropic
 import pytest
+from anthropic import Omit
 
 from kiakia.adapters.anthropic.triage_agent import (
     FALLBACK_BETA,
@@ -52,13 +53,15 @@ def turn(*blocks, stop="tool_use"):
 class FakeClient:
     """Returns scripted responses and records every request (a copy of its messages)."""
 
-    def __init__(self, *responses, error=None):
+    def __init__(self, *responses, error=None, api_key="sk-ant-test"):
         self.responses = list(responses)
         self.requests = []
         self.error = error
+        self.api_key, self.auth_token, self.credentials = api_key, None, None
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
 
     def _create(self, **kwargs):
+        kwargs = {k: v for k, v in kwargs.items() if not isinstance(v, Omit)}  # as the SDK does
         self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
         if self.error:
             raise self.error
@@ -185,10 +188,11 @@ def test_connection_problem_means_unavailable():
         agent(FakeClient(error=error)).decide(CASE, FakeTools())
 
 
-def test_missing_credentials_means_unavailable():
-    error = TypeError("Could not resolve authentication method. Expected one of api_key ...")
+def test_missing_credentials_means_unavailable_before_any_call():
+    client = FakeClient(turn(tool_use("submit_triage", SUBMIT)), api_key=None)
     with pytest.raises(AgentUnavailable, match="ANTHROPIC_API_KEY"):
-        agent(FakeClient(error=error)).decide(CASE, FakeTools())
+        agent(client).decide(CASE, FakeTools())
+    assert client.requests == []  # checked up front, not by matching the SDK's error text (ARC-12)
 
 
 def test_case_text_has_no_contact_details_and_says_how_long():

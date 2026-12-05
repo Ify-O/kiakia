@@ -41,6 +41,7 @@ from kiakia.infrastructure.logs import setup_logging
 
 from .errors import install_error_handlers
 from .guard import ApiGuard, load_or_create_token
+from .request_ids import RequestContext
 from .schemas import (
     ConsentRecordIn,
     ConversationDetailOut,
@@ -129,6 +130,8 @@ def create_app(
     api.add_middleware(ApiGuard, token=token, allowed_origins=origins)
     # Added last = runs first, so even a refused Host (400) gets the headers.
     api.add_middleware(SecurityHeaders)
+    # Outermost: every request, refused or not, gets an id and one access log line (ARC-13).
+    api.add_middleware(RequestContext)
     # Build the senders ONCE, so the HTTP client and its rate limiting are shared by all
     # requests instead of being created again for every reply (review finding M5).
     senders = senders if senders is not None else default_senders(settings)
@@ -347,6 +350,13 @@ def create_app(
     def get_stats(services: ServicesDep, from_: From = None, to: To = None) -> InboxStatsOut:
         return InboxStatsOut.from_domain(services.get_inbox_stats().run(period(from_, to)))
 
+    # live = the process answers (no database call), for "restart it?" checks.
+    # ready = it can do its work (the database answers), for "send it traffic?" checks (ARC-13).
+    @api.get("/health/live", response_model=HealthOut, response_model_by_alias=True)
+    def get_liveness() -> HealthOut:
+        return HealthOut(demo_mode=settings.demo_mode)
+
+    @api.get("/health/ready", response_model=HealthOut, response_model_by_alias=True)
     @api.get("/health", response_model=HealthOut, response_model_by_alias=True)
     def get_health(services: ServicesDep) -> HealthOut:
         services.check_health()

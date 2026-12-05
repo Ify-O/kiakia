@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from pydantic.alias_generators import to_camel
 
 from kiakia.application.proposals import ProposalView
-from kiakia.domain.drafts import draft_warnings
+from kiakia.domain.drafts import MAX_LENGTH, draft_warnings
 from kiakia.domain.models import (
     Category,
     Channel,
@@ -292,7 +292,7 @@ class ConversationUpdateIn(ApiModel):
 class ReplyIn(ApiModel):
     """Request body of POST /replies. Same rules as ReplyCreate in openapi.yaml."""
 
-    text: str = Field(min_length=1, max_length=4096, pattern=r"\S")  # \S: not only spaces
+    text: str = Field(min_length=1, max_length=MAX_LENGTH, pattern=r"\S")  # \S: not only spaces
 
 
 class HealthOut(ApiModel):

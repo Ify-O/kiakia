@@ -7,6 +7,9 @@
 # Clicking Kia starts Kiakia in a Terminal window if it isn't running (./scripts/start.sh),
 # then opens Kia in her own window (Chrome app window, or your browser if there's no Chrome).
 # Run this script again after moving the kiakia folder.
+#
+# The folder path is never pasted into shell or AppleScript code (review SEC-9): the launcher gets
+# it as a %q-quoted value, and AppleScript gets it as an argument and uses `quoted form of`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 KIAKIA_DIR="$PWD"
@@ -30,8 +33,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 if [[ -x "$CHROME" ]]; then
-  printf '<html><body style="margin:0;background:transparent"><img src="file://%s/web/public/kia.svg" width="1024" height="1024"></body></html>' \
-    "$KIAKIA_DIR" > "$work/icon.html"
+  cp web/public/kia.svg "$work/kia.svg"  # next to the page, so no folder path goes into the HTML
+  printf '%s' '<html><body style="margin:0;background:transparent"><img src="kia.svg" width="1024" height="1024"></body></html>' \
+    > "$work/icon.html"
   "$CHROME" --headless=new --disable-gpu --hide-scrollbars --default-background-color=00000000 \
     --window-size=1024,1024 --screenshot="$work/kia-1024.png" "file://$work/icon.html" >/dev/null 2>&1 || true
 fi
@@ -66,43 +70,62 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 # --- What runs when you click Kia ---
-cat > "$APP/Contents/MacOS/kia" <<SCRIPT
-#!/bin/bash
-# Kia: start Kiakia if needed, then open the assistant window. Built by desktop/make-kia-app.sh.
-export PATH="$TOOL_PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-KIAKIA_DIR="$KIAKIA_DIR"
+# The first lines hold this computer's values, quoted with %q; the rest is a quoted heredoc, so
+# nothing in it is expanded now. System folders come first in PATH, so a tool folder can't
+# replace curl, open or osascript.
+{
+  echo '#!/bin/bash'
+  echo '# Kia: start Kiakia if needed, then open the assistant window. Built by desktop/make-kia-app.sh.'
+  printf 'export PATH=%q\n' "/usr/bin:/bin:/usr/sbin:/sbin:$TOOL_PATH:/opt/homebrew/bin:/usr/local/bin"
+  printf 'KIAKIA_DIR=%q\n' "$KIAKIA_DIR"
+  cat <<'SCRIPT'
 URL="http://localhost:5173/#kia"
 CHROME="/Applications/Google Chrome.app"
 
-up() { curl -sf -o /dev/null http://localhost:8000/health && curl -s -o /dev/null http://localhost:5173/; }
-notify() { osascript -e "display notification \"\$1\" with title \"Kia\"" >/dev/null 2>&1 || true; }
+up() { curl -sf -o /dev/null http://localhost:8000/health/ready && curl -s -o /dev/null http://localhost:5173/; }
+notify() { osascript - "$1" >/dev/null 2>&1 <<'OSA' || true
+on run argv
+  display notification (item 1 of argv) with title "Kia"
+end run
+OSA
+}
 
 if ! up; then
   # macOS doesn't let a new app like Kia open files in ~/Documents, so Terminal starts Kiakia
   # (macOS asks once: allow "Kia" to control "Terminal"). That window shows Kiakia running.
   notify "Starting Kiakia in Terminal… (about 20 seconds)"
-  osascript -e "tell application \"Terminal\" to do script \"cd '\$KIAKIA_DIR' && ./scripts/start.sh\"" >/dev/null 2>&1
-  for _ in \$(seq 1 120); do up && break; sleep 1; done
+  osascript - "$KIAKIA_DIR" >/dev/null 2>&1 <<'OSA'
+on run argv
+  tell application "Terminal" to do script "cd " & quoted form of (item 1 of argv) & " && ./scripts/start.sh"
+end run
+OSA
+  for _ in $(seq 1 120); do up && break; sleep 1; done
   if ! up; then
-    osascript -e "display alert \"Kia couldn't start Kiakia\" message \"Look at the Terminal window for the reason, or run ./scripts/start.sh yourself, then open Kia again.\"" >/dev/null 2>&1
+    osascript -e 'display alert "Kia couldn'"'"'t start Kiakia" message "Look at the Terminal window for the reason, or run ./scripts/start.sh yourself, then open Kia again."' >/dev/null 2>&1
     exit 1
   fi
 fi
 
-if [[ -d "\$CHROME" ]]; then
-  open -na "\$CHROME" --args --app="\$URL" --window-size=480,820
+if [[ -d "$CHROME" ]]; then
+  open -na "$CHROME" --args --app="$URL" --window-size=480,820
 else
-  open "\$URL"
+  open "$URL"
 fi
 SCRIPT
+} > "$APP/Contents/MacOS/kia"
 chmod +x "$APP/Contents/MacOS/kia"
 touch "$APP"  # make Finder pick up the new icon
 
 # --- An alias on the Desktop ---
 rm -f "$HOME/Desktop/Kia"
-osascript -e "tell application \"Finder\" to make alias file to (POSIX file \"$APP\") at (path to desktop folder)" \
-  -e "tell application \"Finder\" to set name of result to \"Kia\"" >/dev/null 2>&1 \
-  || ln -sf "$APP" "$HOME/Desktop/Kia"
+osascript - "$APP" >/dev/null 2>&1 <<'OSA' || ln -sf "$APP" "$HOME/Desktop/Kia"
+on run argv
+  tell application "Finder"
+    set made to make alias file to (POSIX file (item 1 of argv)) at (path to desktop folder)
+    set name of made to "Kia"
+  end tell
+end run
+OSA
 
 say "✓ Kia is ready: double-click Kia on your Desktop. Drag it to the Dock to pin it."
 echo "  If Kiakia isn't running, Kia starts it in a Terminal window (macOS asks once to allow that)."

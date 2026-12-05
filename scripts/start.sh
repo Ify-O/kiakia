@@ -24,7 +24,12 @@ if command -v fdesetup >/dev/null && ! fdesetup status 2>/dev/null | grep -q "On
   printf "\033[33m⚠ FileVault is off: turn it on in System Settings → Privacy & Security, so a lost laptop doesn't expose customers' messages.\033[0m\n"
 fi
 [[ -f .env ]] || fail "No .env file. Copy .env.example to .env and fill it in."
-set -a; source .env; set +a
+# Python reads and checks .env and hands back only what this script needs, shell-quoted. We never
+# `source .env`: that runs it as shell code, so a $ or ` in a password would be executed (ARC-14).
+demo_flag=(); [[ $DEMO == 1 ]] && demo_flag=(--demo)
+SETTINGS=$(uv run --quiet python -m kiakia.cli start-env "${demo_flag[@]+"${demo_flag[@]}"}") \
+  || fail "Your .env has a problem (see above). Compare it with .env.example."
+eval "$SETTINGS"; unset SETTINGS
 
 for port in 8000 5173; do
   if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -51,7 +56,7 @@ done
 docker exec kiakia-db pg_isready -q -U "$POSTGRES_USER" || fail "PostgreSQL did not start. Try: colima restart"
 
 if [[ $DEMO == 1 ]]; then
-  export POSTGRES_DB=kiakia_demo KIAKIA_DEMO=1
+  export POSTGRES_DB=kiakia_demo KIAKIA_DEMO=1  # environment variables win over .env
   if ! docker exec kiakia-db psql -U "$POSTGRES_USER" -d postgres -tAc \
       "SELECT 1 FROM pg_database WHERE datname='kiakia_demo'" | grep -q 1; then
     docker exec kiakia-db psql -q -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE kiakia_demo"
@@ -129,13 +134,8 @@ if [[ $DEMO == 0 ]]; then
   fi
 fi
 
-if [[ "${TRIAGE_AGENT:-auto}" != "off" ]]; then
-  if [[ $DEMO == 1 || "${TRIAGE_AGENT:-auto}" == "rules" || -z "${ANTHROPIC_API_KEY:-}" ]]; then
-    which="free rule-based agent, offline"
-  else
-    which="Claude"
-  fi
-  say "▶ Triage agent ($which): priorities + suggested replies, never sends (ADR 0011)…"
+if [[ "$KIAKIA_AGENT" != "off" ]]; then
+  say "▶ Triage agent ($KIAKIA_AGENT): priorities + suggested replies, never sends (ADR 0011)…"
   supervise "Triage agent" uv run --quiet python -m kiakia.cli triage --watch &
   pids+=($!)
 fi

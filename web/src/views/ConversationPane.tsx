@@ -6,10 +6,9 @@ import { ProposalCard } from "../components/ProposalCard";
 import { TriageCard } from "../components/TriageCard";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { when } from "../lib/format";
-import { DraftStore, newKey as freshKey, sendOutcome } from "../lib/replies";
+import { DraftStore, MAX_REPLY_LENGTH, replyProblem, sendDraft, unlockWithNewKey } from "../lib/replies";
 import { CATEGORY_LABEL, KIND_LABEL, PLATFORMS, PlatformIcon, PlatformPill } from "../lib/platforms";
 
-const MAX = 4096;
 const LOCKED =
   "This reply may already have been delivered, so Kiakia won't send it again with the same key. Check the chat on your phone first.";
 
@@ -119,44 +118,35 @@ export function ConversationPane({
 
   function updateText(v: string) {
     setText(v);
-    draft.text = v;
-    drafts.set(id, draft);
+    // Read the draft again: after a send it was deleted, and the next reply must get a NEW key
+    // (writing back the old object would reuse the key of the reply just sent).
+    drafts.set(id, { ...drafts.open(id), text: v });
     setFieldError("");
   }
 
   async function send(e?: FormEvent) {
     e?.preventDefault();
-    const trimmed = text.trim();
     // Same rules as the contract (ReplyCreate), so most mistakes are caught before the network.
-    if (!trimmed) return setFieldError("must not be empty or only spaces");
-    if (trimmed.length > MAX) return setFieldError(`must be at most ${MAX} characters`);
+    const problem = replyProblem(text);
+    if (problem) return setFieldError(problem.message);
     if (draft.locked) {
       return setNotice({ kind: "warn", offerNewKey: true, msg: LOCKED });
     }
     setSending(true);
     setNotice(null);
     try {
-      const result = await api.POST("/v1/conversations/{conversationId}/replies", {
-        params: { path: { conversationId: id }, header: { "Idempotency-Key": draft.key } },
-        body: { text: trimmed },
-      });
-      unwrap(result);
-      const replayed = result.response.headers.get("Idempotent-Replayed") === "true";
-      toast(replayed ? "✓ Already sent before: not sent twice" : `✓ Sent to ${c!.contact.displayName}`);
-      drafts.delete(id);
-      updateText("");
-      void detail.refresh();
-      void msgs.refresh();
-      onChanged();
-      celebrateIfAllDone();
-    } catch (err) {
-      // Only an answer that proves nothing went out says "nothing was sent" (lib/replies.ts).
-      const out = sendOutcome(err);
-      if (out.field) return setFieldError(out.field);
-      if (out.lock) {
-        draft.locked = true;
-        drafts.set(id, draft);
+      const result = await sendDraft(drafts, id, text); // the same send as Kia (lib/replies.ts)
+      if (result.ok) {
+        toast(result.replayed ? "✓ Already sent before: not sent twice" : `✓ Sent to ${c!.contact.displayName}`);
+        setText(""); // the draft is gone; typing the next reply opens a fresh one with a new key
+        void detail.refresh();
+        void msgs.refresh();
+        onChanged();
+        celebrateIfAllDone();
+        return;
       }
+      const out = result.outcome;
+      if (out.field) return setFieldError(out.field);
       setNotice({ kind: out.lock ? "warn" : "bad", offerNewKey: out.lock, msg: out.lock ? `⚠ ${out.message}` : out.message });
     } finally {
       setSending(false);
@@ -164,9 +154,7 @@ export function ConversationPane({
   }
 
   function newKey() {
-    draft.key = freshKey();
-    draft.locked = false;
-    drafts.set(id, draft);
+    unlockWithNewKey(drafts, id, text);
     setNotice(null);
     toast("New reply key created. You can send now.");
   }
@@ -260,12 +248,12 @@ export function ConversationPane({
         <label htmlFor="reply" className="hint">
           Reply via {PLATFORMS[c.channel].label} (Enter sends · Shift+Enter = new line)
         </label>
-        <textarea id="reply" placeholder="Type a reply…" value={text} maxLength={MAX + 100} disabled={sending}
+        <textarea id="reply" placeholder="Type a reply…" value={text} maxLength={MAX_REPLY_LENGTH + 100} disabled={sending}
           aria-invalid={fieldError ? "true" : "false"} aria-describedby="replyErr"
           onChange={(e) => updateText(e.target.value)} onKeyDown={onKey} />
         <div className="line">
           <span className="err" id="replyErr" aria-live="polite">{fieldError && `⚠ text: ${fieldError}`}</span>
-          <span className="counter" style={text.length > MAX ? { color: "var(--red)" } : undefined}>{text.length}/{MAX}</span>
+          <span className="counter" style={text.length > MAX_REPLY_LENGTH ? { color: "var(--red)" } : undefined}>{text.length}/{MAX_REPLY_LENGTH}</span>
         </div>
         <div className="line">
           <span className="hint" title="One Idempotency-Key per draft, reused on retries (ADR 0004)">🔑 {draft.key.slice(0, 8)}…</span>

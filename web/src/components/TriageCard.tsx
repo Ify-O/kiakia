@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, ApiProblem, unwrap, type Triage } from "../api/client";
+import { ApiProblem } from "../api/client";
+import { runTriage, savedTriage } from "../lib/triage";
 import { usePolling } from "../hooks/usePolling";
 import { CATEGORY_LABEL, PRIORITY_LABEL } from "../lib/platforms";
 import { useToast } from "./common";
@@ -15,25 +16,14 @@ export function TriageCard({ conversationId, onUse }: { conversationId: number; 
   const [hidden, setHidden] = useState(false);
   const [running, setRunning] = useState(false);
   const [problem, setProblem] = useState("");
-  // 404 = not triaged yet (the background agent will get to it, or press "Triage now").
-  const triage = usePolling(async (): Promise<Triage | null> => {
-    try {
-      return unwrap(await api.GET("/v1/conversations/{conversationId}/triage", {
-        params: { path: { conversationId } },
-      }));
-    } catch (err) {
-      if (err instanceof ApiProblem && err.status === 404) return null;
-      throw err;
-    }
-  }, `t${conversationId}`);
+  // null = not triaged yet (the background agent will get to it, or press "Triage now").
+  const triage = usePolling(() => savedTriage(conversationId), `t${conversationId}`);
 
   async function runNow() {
     setRunning(true);
     setProblem("");
     try {
-      const fresh = unwrap(await api.POST("/v1/conversations/{conversationId}/triage", {
-        params: { path: { conversationId } },
-      }));
+      const fresh = await runTriage(conversationId);
       triage.setData(fresh);
       setHidden(false);
     } catch (err) {

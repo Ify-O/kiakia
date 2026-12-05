@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiProblem } from "../api/client";
-import { DraftStore, sendOutcome } from "./replies";
+import { DraftStore, MAX_REPLY_LENGTH, replyProblem, sendDraft, sendOutcome, unlockWithNewKey, type PostReply } from "./replies";
 
 const problem = (status: number, kind: string, detail = "Oops.") =>
   new ApiProblem(status, { type: `https://kiakia.dev/problems/${kind}`, title: kind, status, detail });
@@ -78,5 +78,51 @@ describe("DraftStore", () => {
     const store = new DraftStore("t.", storage);
     expect(store.get(4)).toBeUndefined();
     expect(store.get(5)).toBeUndefined();
+  });
+});
+
+describe("replyProblem (the contract's rules, before the network)", () => {
+  it("refuses empty, too long, and unfilled gaps", () => {
+    expect(replyProblem("   ")?.message).toContain("empty");
+    expect(replyProblem("x".repeat(MAX_REPLY_LENGTH + 1))?.message).toContain(String(MAX_REPLY_LENGTH));
+    expect(replyProblem("It costs [price] naira")).toMatchObject({ gap: "[price]" });
+    expect(replyProblem("It costs 5,000 naira")).toBeNull();
+  });
+});
+
+describe("sendDraft (the one send used by the inbox and Kia)", () => {
+  const ok = (replayed = false): PostReply => async () => ({ replayed });
+  const fail = (err: unknown): PostReply => async () => { throw err; };
+
+  it("retries with the same key, and the NEXT reply gets a new key", async () => {
+    const drafts = new DraftStore("t.", memoryStorage());
+    const keys: string[] = [];
+    const record: PostReply = async (_id, key) => { keys.push(key); throw new TypeError("Failed to fetch"); };
+    await sendDraft(drafts, 7, "Hello", record);
+    await sendDraft(drafts, 7, "Hello", record);
+    expect(keys[0]).toBe(keys[1]); // a retry can't send twice
+    const sent: string[] = [];
+    await sendDraft(drafts, 7, "Hello", async (_id, key) => { sent.push(key); return { replayed: false }; });
+    await sendDraft(drafts, 7, "Second reply", async (_id, key) => { sent.push(key); return { replayed: false }; });
+    expect(sent[0]).toBe(keys[0]);
+    expect(sent[1]).not.toBe(sent[0]); // regression: the used key must never be saved back
+  });
+
+  it("locks the draft when the reply may have gone, and then refuses to send", async () => {
+    const drafts = new DraftStore("t.", memoryStorage());
+    const maybe = new ApiProblem(502, { type: "https://kiakia.app/problems/delivery-unknown", status: 502, detail: "?" });
+    const first = await sendDraft(drafts, 7, "Hello", fail(maybe));
+    expect(first).toMatchObject({ ok: false, outcome: { lock: true } });
+    let called = false;
+    const second = await sendDraft(drafts, 7, "Hello", async () => { called = true; return { replayed: false }; });
+    expect(second.ok).toBe(false);
+    expect(called).toBe(false);
+    unlockWithNewKey(drafts, 7, "Hello"); // only after the owner checked the chat
+    expect(await sendDraft(drafts, 7, "Hello", ok())).toEqual({ ok: true, replayed: false });
+  });
+
+  it("reports a replayed send", async () => {
+    const drafts = new DraftStore("t.", memoryStorage());
+    expect(await sendDraft(drafts, 1, "Hi", ok(true))).toEqual({ ok: true, replayed: true });
   });
 });
