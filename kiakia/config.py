@@ -11,6 +11,7 @@ Validated with pydantic-settings:
 """
 
 import re
+from pathlib import Path
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -28,9 +29,14 @@ _EMAIL = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$")
 NonEmpty = Annotated[str, Field(min_length=1)]
 
 
+LOCAL_SECRETS_FILE = Path(__file__).resolve().parents[1] / ".kiakia" / ".env"
+APP_DB_ROLE = "kiakia_app"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # .env is yours; .kiakia/.env holds secrets made on this computer (local_secrets.py).
+        env_file=(".env", LOCAL_SECRETS_FILE),
         env_file_encoding="utf-8",
         extra="ignore",  # .env may hold settings for other tools (e.g. docker compose)
         frozen=True,
@@ -66,6 +72,14 @@ class Settings(BaseSettings):
         default="medium", validation_alias="TRIAGE_EFFORT"
     )
     business_context: str = Field(default="", max_length=2000, validation_alias="BUSINESS_CONTEXT")
+    # The least-privilege role the app connects as (ADR 0014; start.sh creates it). Empty = the
+    # owner in POSTGRES_USER, as before. Migrations and the demo reset always use the owner.
+    db_app_password: SecretStr = Field(default=SecretStr(""), validation_alias="KIAKIA_DB_APP_PASSWORD")
+    # The master key for encrypted details (ADR 0014). Empty = the macOS Keychain (recommended).
+    master_key: SecretStr = Field(default=SecretStr(""), validation_alias="KIAKIA_MASTER_KEY")
+    # Retention (review SEC-7): unreadable updates and import history are deleted after this.
+    dead_letter_days: int = Field(default=30, ge=1, le=3650, validation_alias="DEAD_LETTER_DAYS")
+    run_history_days: int = Field(default=90, ge=1, le=3650, validation_alias="RUN_HISTORY_DAYS")
     # Paid triage runs per day, across the API and the watcher (review SEC-4). 0 = no paid runs.
     triage_daily_limit: int = Field(default=200, ge=0, le=100_000, validation_alias="TRIAGE_DAILY_LIMIT")
 
@@ -118,6 +132,13 @@ class Settings(BaseSettings):
                 f"KIAKIA_DEMO=1 needs a demo database (POSTGRES_DB ending in 'demo', not {self.db_name!r})"
             )
         return self
+
+    def db_login(self, owner: bool = False) -> tuple[str, str]:
+        """(user, password) for app connections: the least-privilege role when it is set up."""
+        app_password = self.db_app_password.get_secret_value()
+        if app_password and not owner:
+            return APP_DB_ROLE, app_password
+        return self.db_user, self.db_password.get_secret_value()
 
     @property
     def business_tz(self) -> ZoneInfo:

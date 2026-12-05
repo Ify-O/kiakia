@@ -279,3 +279,19 @@ class AgentBudget(Protocol):
     def use_run(self, agent: str, day: date, limit: int) -> bool:
         """Count one run for (agent, day) if fewer than `limit` were counted; False = budget used up."""
         ...
+
+
+class FieldCipher(Protocol):
+    """Encrypts personal details at rest and makes blind indexes for exact lookups (ADR 0014)."""
+
+    def encrypt(self, field: str, value: str | None) -> str | None: ...
+
+    def decrypt(self, field: str, value: str | None) -> str | None: ...
+
+    def blind_index(self, kind: str, value: str | None) -> str | None:
+        """A keyed hash of the normalised value ('phone' or 'email'), or None."""
+        ...
+
+    def fingerprint(self, data: str) -> str:
+        """A keyed hash (HMAC) of `data`, for comparing requests without storing their text."""
+        ...

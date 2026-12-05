@@ -64,7 +64,11 @@ def test_name_in_encoded_words_is_decoded():
 
 
 def test_without_a_name_the_address_is_shown():
-    assert parse(email(From="bayo@example.com")).sender.display_name == "bayo@example.com"
+    # No name: a pseudonym, never the address (review SEC-6); the address stays the chat id.
+    assert parse(email(From="bayo@example.com")).sender.display_name == "b•••@example.com"
+    assert (
+        parse(email(From='"bayo@example.com" <bayo@example.com>')).sender.display_name == "b•••@example.com"
+    )
 
 
 def test_html_only_email_becomes_plain_text_and_scripts_are_dropped():

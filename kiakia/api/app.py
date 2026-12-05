@@ -38,6 +38,7 @@ from kiakia.domain.models import (
     TriageView,
 )
 from kiakia.domain.ports import MessageSender, TriageAgent
+from kiakia.infrastructure.logs import setup_logging
 
 from .errors import install_error_handlers
 from .guard import ApiGuard, load_or_create_token
@@ -345,4 +346,5 @@ def create_app(
 
 
 def create_app_from_env() -> FastAPI:
+    setup_logging()  # redacts customer details from every log line and traceback (SEC-10)
     return create_app(load_settings(require_telegram=False))

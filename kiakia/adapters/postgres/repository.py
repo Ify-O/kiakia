@@ -12,6 +12,7 @@ Uses psycopg 3, the current PostgreSQL driver for Python.
 
 import functools
 import json
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
@@ -19,6 +20,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from kiakia.adapters.crypto.fields import UnencryptedForTests
 from kiakia.domain.errors import ConcurrentChange, IdempotencyConflict, StorageUnavailable
 from kiakia.domain.models import (
     Category,
@@ -61,7 +63,7 @@ from kiakia.domain.models import (
     TriageDecision,
     WaitingCustomer,
 )
-from kiakia.domain.ports import Keyset
+from kiakia.domain.ports import FieldCipher, Keyset
 
 
 def connection_kwargs(host: str, port: int, user: str, password: str, dbname: str) -> dict[str, Any]:
@@ -292,6 +294,7 @@ IDEMPOTENCY_TTL = "24 hours"
 _CUSTOMERS_CTE = """
 WITH cust AS (
     SELECT ct.id, ct.display_name, ct.full_name, ct.phone, ct.email, ct.details_consent, ct.marketing_consent,
+           ct.phone_hash, ct.email_hash,
            (SELECT cv.channel FROM conversations cv WHERE cv.contact_id = ct.id
              ORDER BY cv.created_at, cv.id LIMIT 1) AS first_channel,
            (SELECT min(m.sent_at) FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
@@ -332,10 +335,12 @@ _INSERT_CONSENT_EVENT = (
 _SET_DETAILS_CONSENT = "UPDATE contacts SET details_consent = %s WHERE id = %s"
 _SET_DETAILS_GRANTED = (
     "UPDATE contacts SET details_consent = 'granted', full_name = coalesce(%s, full_name), "
-    "phone = coalesce(%s, phone), email = coalesce(%s, email) WHERE id = %s"
+    "phone = coalesce(%s, phone), phone_hash = coalesce(%s, phone_hash), "
+    "email = coalesce(%s, email), email_hash = coalesce(%s, email_hash) WHERE id = %s"
 )
 _ERASE_DETAILS = (
-    "UPDATE contacts SET details_consent = %s, full_name = NULL, phone = NULL, email = NULL WHERE id = %s"
+    "UPDATE contacts SET details_consent = %s, full_name = NULL, phone = NULL, email = NULL, "
+    "phone_hash = NULL, email_hash = NULL WHERE id = %s"
 )
 # Offers need contact details (ADR 0009): erasing details also ends a "yes" to offers.
 _FOLLOW_DETAILS_WITHDRAWAL = "Automatic: details consent was declined or withdrawn (ADR 0009)"
@@ -452,8 +457,24 @@ def _like_pattern(text: str) -> str:
 
 @_connection_errors_are_storage_unavailable
 class PostgresStore:
-    def __init__(self, conn: psycopg.Connection):
+    def __init__(self, conn: psycopg.Connection, cipher: FieldCipher | None = None):
         self._conn = conn
+        # Encrypts full_name, phone and email (ADR 0014). bootstrap always passes the real one.
+        self._cipher: FieldCipher = cipher if cipher is not None else UnencryptedForTests()
+
+    def fingerprint(self, data: str) -> str:
+        """Keyed hash for idempotency fingerprints (ADR 0014)."""
+        return self._cipher.fingerprint(data)
+
+    def _customer(self, row: tuple[Any, ...]) -> Customer:
+        c = _customer(row)
+        dec = self._cipher.decrypt
+        return replace(
+            c,
+            full_name=dec("full_name", c.full_name),
+            phone=dec("phone", c.phone),
+            email=dec("email", c.email),
+        )
 
     # ---------- MessageRepository ----------
 
@@ -678,14 +699,18 @@ class PostgresStore:
         conditions: list[sql.Composable] = []
         params: list[Any] = []
         if filters.search:
+            # Names and usernames match in part. Phone and email are encrypted (ADR 0014), so they
+            # match exactly, through their blind index: "08025550123" finds "+234 802 555 0123".
             pattern = _like_pattern(filters.search)
             conditions.append(
-                sql.SQL(
-                    "(display_name ILIKE %s OR full_name ILIKE %s OR usernames ILIKE %s "
-                    "OR phone ILIKE %s OR email ILIKE %s)"
-                )
+                sql.SQL("(display_name ILIKE %s OR usernames ILIKE %s OR phone_hash = %s OR email_hash = %s)")
             )
-            params += [pattern] * 5
+            params += [
+                pattern,
+                pattern,
+                self._cipher.blind_index("phone", filters.search) or "",
+                self._cipher.blind_index("email", filters.search) or "",
+            ]
         if filters.details_consent is not None:
             conditions.append(sql.SQL("details_consent = %s"))
             params.append(filters.details_consent.value)
@@ -714,7 +739,7 @@ class PostgresStore:
         params.append(limit)
         with self._conn.cursor() as cur:
             cur.execute(query, params)
-            return [_customer(row) for row in cur.fetchall()]
+            return [self._customer(row) for row in cur.fetchall()]
 
     def get_customer(self, customer_id: int) -> CustomerDetail | None:
         with self._conn.cursor() as cur:
@@ -749,7 +774,7 @@ class PostgresStore:
                 )
                 for i, k, st, ch, w, ev, at in cur.fetchall()
             ]
-        return CustomerDetail(customer=_customer(row), conversations=conversations, history=history)
+        return CustomerDetail(customer=self._customer(row), conversations=conversations, history=history)
 
     def conversation_evidence(
         self, customer_id: int, conversation_id: int
@@ -796,9 +821,11 @@ class PostgresStore:
                 cur.execute(
                     _SET_DETAILS_GRANTED,
                     (
-                        _text(details.name) if details else None,
-                        details.phone if details else None,
-                        details.email if details else None,
+                        self._cipher.encrypt("full_name", _text(details.name) if details else None),
+                        self._cipher.encrypt("phone", details.phone if details else None),
+                        self._cipher.blind_index("phone", details.phone if details else None),
+                        self._cipher.encrypt("email", details.email if details else None),
+                        self._cipher.blind_index("email", details.email if details else None),
                         change.customer_id,
                     ),
                 )
@@ -1005,6 +1032,63 @@ class PostgresStore:
             cur.execute(_NEEDING_TRIAGE, (limit,))
             return [int(r[0]) for r in cur.fetchall()]
 
+    # ---------- Encryption of existing rows and retention (ADR 0014) ----------
+
+    def encrypt_existing(self) -> int:
+        """Encrypt details stored before ADR 0014 (idempotent: encrypted values are skipped)."""
+        done = 0
+        with self._conn.transaction(), self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, full_name, phone, email FROM contacts WHERE "
+                "(full_name IS NOT NULL AND full_name NOT LIKE 'enc:%%') OR "
+                "(phone IS NOT NULL AND phone NOT LIKE 'enc:%%') OR "
+                "(email IS NOT NULL AND email NOT LIKE 'enc:%%') "
+                "FOR UPDATE"
+            )
+            for cid, full, phone, email in cur.fetchall():
+                plain = {
+                    k: self._cipher.decrypt(k, v)
+                    for k, v in (("full_name", full), ("phone", phone), ("email", email))
+                }
+                cur.execute(
+                    "UPDATE contacts SET full_name = %s, phone = %s, phone_hash = %s, "
+                    "email = %s, email_hash = %s WHERE id = %s",
+                    (
+                        self._cipher.encrypt("full_name", plain["full_name"]),
+                        self._cipher.encrypt("phone", plain["phone"]),
+                        self._cipher.blind_index("phone", plain["phone"]),
+                        self._cipher.encrypt("email", plain["email"]),
+                        self._cipher.blind_index("email", plain["email"]),
+                        cid,
+                    ),
+                )
+                done += 1
+        return done
+
+    def purge_expired(self, dead_letters_days: int, runs_days: int) -> dict[str, int]:
+        """Retention (review SEC-7): nothing personal is kept "just in case"."""
+        counts: dict[str, int] = {}
+        with self._conn.transaction(), self._conn.cursor() as cur:
+            for table, column, days in (
+                ("rejected_updates", "received_at", dead_letters_days),
+                ("import_runs", "started_at", runs_days),
+                ("agent_usage", "day", runs_days),
+            ):
+                cur.execute(
+                    sql.SQL("DELETE FROM {} WHERE {} < now() - make_interval(days => %s)").format(
+                        sql.Identifier(table), sql.Identifier(column)
+                    ),
+                    (days,),
+                )
+                counts[table] = cur.rowcount
+            cur.execute(
+                "DELETE FROM idempotency_keys "
+                "WHERE status = 'completed' AND created_at < now() - %s::interval",
+                (IDEMPOTENCY_TTL,),
+            )
+            counts["idempotency_keys"] = cur.rowcount
+        return counts
+
     # ---------- AgentBudget (review SEC-4) ----------
 
     def use_run(self, agent: str, day: date, limit: int) -> bool:
@@ -1078,6 +1162,23 @@ class PostgresStore:
                 (customer_id,),
             )
             channels, conversations, messages = _one(cur)
+            # Review SEC-7: also what isn't linked by a foreign key. Dead letters (updates we couldn't
+            # read) may hold their name and text, so delete any that mention one of their ids; and
+            # the idempotency records of replies sent to them.
+            cur.execute(
+                """DELETE FROM rejected_updates r USING contact_identities ci
+                   WHERE ci.contact_id = %s AND jsonb_path_exists(r.raw, '$.** ? (@ == $s || @ == $n)',
+                       jsonb_build_object('s', ci.external_id, 'n',
+                           CASE WHEN ci.external_id ~ '^-?[0-9]{1,18}$'
+                                THEN to_jsonb(ci.external_id::numeric) ELSE to_jsonb(ci.external_id) END))""",
+                (customer_id,),
+            )
+            cur.execute(
+                """DELETE FROM idempotency_keys WHERE message_id IN (
+                       SELECT m.id FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
+                       WHERE cv.contact_id = %s)""",
+                (customer_id,),
+            )
             # Messages go with their conversations (ON DELETE CASCADE); identities and consent
             # events go with the contact. Conversations reference the contact without a cascade,
             # so they are deleted explicitly first.
@@ -1109,7 +1210,14 @@ class PostgresStore:
                 )
             )
             return [
-                MarketingContact(full, display, phone, email, Channel(channel), first_at)
+                MarketingContact(
+                    self._cipher.decrypt("full_name", full),
+                    display,
+                    self._cipher.decrypt("phone", phone),
+                    self._cipher.decrypt("email", email),
+                    Channel(channel),
+                    first_at,
+                )
                 for full, display, phone, email, channel, first_at in cur.fetchall()
             ]
 

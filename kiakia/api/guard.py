@@ -19,37 +19,20 @@ Two checks on every /v1 request:
 
 import hmac
 import json
-import os
-import secrets
 from pathlib import Path
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from kiakia.infrastructure.local_secrets import DEFAULT_FILE, local_secret
+
 TOKEN_HEADER = "x-kiakia-token"  # noqa: S105 (a header name, not a secret)
-DEFAULT_TOKEN_FILE = Path(__file__).resolve().parents[2] / ".kiakia" / ".env"
-_VAR = "KIAKIA_API_TOKEN="  # an env-file line, so Vite's loadEnv can read it too
+DEFAULT_TOKEN_FILE = DEFAULT_FILE
 _CROSS_SITE = {b"cross-site", b"same-site"}  # same-site = another port or subdomain: still not us
 
 
-def main() -> None:
-    """`python -m kiakia.api.guard`: make sure the token exists (scripts/start.sh runs this first)."""
-    load_or_create_token()
-
-
 def load_or_create_token(path: Path = DEFAULT_TOKEN_FILE) -> str:
-    """The install's API token, created on first use with permissions 0600 (owner only)."""
-    try:
-        for line in path.read_text().splitlines():
-            if line.startswith(_VAR) and len(line) >= len(_VAR) + 32:
-                return line[len(_VAR) :].strip()
-    except FileNotFoundError:
-        pass
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    token = secrets.token_urlsafe(32)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(f"# Kiakia's API token (review SEC-3). Secret: never share or commit it.\n{_VAR}{token}\n")
-    return token
+    """The install's API token, made on first use (`.kiakia/.env`, owner-only permissions)."""
+    return local_secret("KIAKIA_API_TOKEN", path)
 
 
 class ApiGuard:
@@ -111,7 +94,3 @@ async def _problem(scope: Scope, send: Send, status: int, slug: str, title: str,
         }
     )
     await send({"type": "http.response.body", "body": body})
-
-
-if __name__ == "__main__":
-    main()

@@ -28,6 +28,7 @@ from kiakia.config import ConfigError, Settings, load_settings
 from kiakia.demo_seed import seed
 from kiakia.domain.errors import AgentUnavailable, KiakiaError, StorageUnavailable
 from kiakia.domain.models import Channel, Priority, Triage
+from kiakia.infrastructure.logs import setup_logging
 
 IMPORT_CHANNELS = (Channel.TELEGRAM.value, Channel.EMAIL.value)
 _NAMES = {Channel.TELEGRAM: "Telegram", Channel.EMAIL: "the email inbox"}
@@ -95,7 +96,7 @@ def cmd_seed_demo(args: argparse.Namespace) -> None:
     settings = load_settings(require_telegram=False)
     if not settings.demo_mode:
         raise ConfigError("seed-demo only runs in demo mode: set KIAKIA_DEMO=1 and POSTGRES_DB=kiakia_demo")
-    with app(settings) as services:
+    with app(settings, owner=True) as services:  # TRUNCATE needs the owner, not the app role
         n = seed(services.store)
     print(f"🎬 Demo database '{settings.db_name}' filled with {n} fake customers.")
 
@@ -179,6 +180,18 @@ def cmd_stats(args: argparse.Namespace) -> None:
         print(f"  {kind.value:9} {n}")
 
 
+def cmd_secure_data(args: argparse.Namespace) -> None:
+    """Idempotent; scripts/start.sh runs it on every start (ADR 0014)."""
+    settings = load_settings(require_telegram=False)
+    with app(settings) as services:
+        encrypted = services.store.encrypt_existing()
+        purged = services.store.purge_expired(settings.dead_letter_days, settings.run_history_days)
+    print(
+        f"🔐 {encrypted} customer record(s) newly encrypted; expired records deleted: "
+        + ", ".join(f"{n} {table}" for table, n in purged.items())
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="kiakia", description="Kiakia: every customer, answered fast.")
     parser.add_argument("-v", "--verbose", action="store_true", help="show debug logs")
@@ -200,12 +213,12 @@ def main(argv: list[str] | None = None) -> int:
         func=cmd_seed_demo
     )
     sub.add_parser("stats", help="what's in the database").set_defaults(func=cmd_stats)
+    sub.add_parser(
+        "secure-data", help="encrypt details stored before ADR 0014 and delete expired records"
+    ).set_defaults(func=cmd_secure_data)
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    setup_logging(logging.DEBUG if args.verbose else logging.INFO)  # redacts customer details (SEC-10)
     logging.getLogger("urllib3").setLevel(logging.WARNING)  # its debug logs would show URLs (token!)
     try:
         args.func(args)

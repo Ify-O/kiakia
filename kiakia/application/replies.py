@@ -19,7 +19,7 @@ as new, can make another attempt (a new key).
 import hashlib
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from kiakia.domain.drafts import MAX_LENGTH, checked_reply_text
@@ -46,10 +46,14 @@ class ReplyResult:
     replayed: bool  # True = an identical earlier request; nothing was sent this time
 
 
-def request_fingerprint(conversation_id: int, text: str) -> str:
-    """Same conversation + same text = same request (used to detect key reuse)."""
+def request_fingerprint(
+    conversation_id: int, text: str, keyed_hash: Callable[[str], str] | None = None
+) -> str:
+    """Same conversation + same text = same request (used to detect key reuse). Production passes
+    a keyed hash (HMAC, ADR 0014), so the stored fingerprint can't be reversed by guessing short
+    replies like "ok" (review SEC-7)."""
     raw = json.dumps({"conversation": conversation_id, "text": text}, sort_keys=True)
-    return hashlib.sha256(raw.encode()).hexdigest()
+    return keyed_hash(raw) if keyed_hash else hashlib.sha256(raw.encode()).hexdigest()
 
 
 class SendReply:
@@ -59,11 +63,13 @@ class SendReply:
         replies: ReplyStore,
         keys: IdempotencyStore,
         senders: Mapping[Channel, MessageSender],
+        fingerprint: Callable[[str], str] | None = None,
     ):
         self.conversations = conversations
         self.replies = replies
         self.keys = keys
         self.senders = senders
+        self.fingerprint = fingerprint
 
     def run(self, conversation_id: int, text: str, idempotency_key: str) -> ReplyResult:
         text = checked_reply_text(text)  # the same rules for the inbox, Kia and AI assistants
@@ -73,7 +79,9 @@ class SendReply:
             raise NotFound(f"Conversation {conversation_id} does not exist.")
         conversation = detail.summary
 
-        claim = self.keys.claim(SCOPE, idempotency_key, request_fingerprint(conversation_id, text))
+        claim = self.keys.claim(
+            SCOPE, idempotency_key, request_fingerprint(conversation_id, text, self.fingerprint)
+        )
         if claim.outcome is ClaimOutcome.MISMATCH:
             raise IdempotencyConflict("This Idempotency-Key was already used for a different reply.")
         if claim.outcome is ClaimOutcome.IN_PROGRESS:

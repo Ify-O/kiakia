@@ -10,6 +10,7 @@ borrows connections from a pool (`api_pool` + `pooled_app`), so a request doesn'
 for opening a new connection (about 55 ms) every time.
 """
 
+import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -19,6 +20,8 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from kiakia.adapters.anthropic.triage_agent import ClaudeTriageAgent
+from kiakia.adapters.crypto.fields import AesGcmFieldCipher
+from kiakia.adapters.crypto.keys import data_keys, master_key
 from kiakia.adapters.demo.sender import DemoSender
 from kiakia.adapters.email.mailbox import ImapMailbox
 from kiakia.adapters.email.sender import EmailSender
@@ -96,7 +99,13 @@ class Services:
         return UpdateConversation(self.store, self.store)
 
     def send_reply(self) -> SendReply:
-        return SendReply(conversations=self.store, replies=self.store, keys=self.store, senders=self.senders)
+        return SendReply(
+            conversations=self.store,
+            replies=self.store,
+            keys=self.store,
+            senders=self.senders,
+            fingerprint=self.store.fingerprint,
+        )
 
     def propose_reply(self) -> ProposeReply:
         return ProposeReply(self.store, self.store)
@@ -209,24 +218,36 @@ def default_agent(settings: Settings) -> TriageAgent | None:
     return ClaudeTriageAgent(client, settings.triage_model, settings.triage_effort, settings.business_context)
 
 
+_ciphers: dict[tuple[str, int, str], AesGcmFieldCipher] = {}
+_ciphers_lock = threading.Lock()
+
+
+def field_cipher(settings: Settings, conn: psycopg.Connection) -> AesGcmFieldCipher:
+    """The encryption for this database (ADR 0014), built once per process: the master key comes
+    from KIAKIA_MASTER_KEY or the Keychain, the data keys from the database."""
+    where = (settings.db_host, settings.db_port, settings.db_name)
+    with _ciphers_lock:
+        if where not in _ciphers:
+            kek = master_key(settings.master_key.get_secret_value())
+            _ciphers[where] = AesGcmFieldCipher(data_keys(conn, kek))
+        return _ciphers[where]
+
+
 @contextmanager
 def app(
     settings: Settings,
     senders: Mapping[Channel, MessageSender] | None = None,
     agent: TriageAgent | None = None,
+    owner: bool = False,
 ) -> Iterator[Services]:
     """`senders` and `agent` can be replaced (e.g. by fakes in tests, so tests never message real
-    customers or call a paid API)."""
-    conn = connect(
-        settings.db_host,
-        settings.db_port,
-        settings.db_user,
-        settings.db_password.get_secret_value(),
-        settings.db_name,
-    )
+    customers or call a paid API). `owner=True` connects as the database owner instead of the
+    least-privilege app role (only the demo reset needs it)."""
+    user, password = settings.db_login(owner)
+    conn = connect(settings.db_host, settings.db_port, user, password, settings.db_name)
     try:
         yield Services(
-            store=PostgresStore(conn),
+            store=PostgresStore(conn, field_cipher(settings, conn)),
             settings=settings,
             senders=default_senders(settings) if senders is None else senders,
             agent=default_agent(settings) if agent is None else agent,
@@ -237,13 +258,8 @@ def app(
 
 def api_pool(settings: Settings) -> ConnectionPool[psycopg.Connection]:
     """The web API's connection pool. Close it when the API stops."""
-    return open_pool(
-        settings.db_host,
-        settings.db_port,
-        settings.db_user,
-        settings.db_password.get_secret_value(),
-        settings.db_name,
-    )
+    user, password = settings.db_login()
+    return open_pool(settings.db_host, settings.db_port, user, password, settings.db_name)
 
 
 @contextmanager
@@ -255,4 +271,9 @@ def pooled_app(
 ) -> Iterator[Services]:
     """Like `app`, but with a connection borrowed from `pool` and given back afterwards."""
     with borrow(pool) as conn:
-        yield Services(store=PostgresStore(conn), settings=settings, senders=senders, agent=agent)
+        yield Services(
+            store=PostgresStore(conn, field_cipher(settings, conn)),
+            settings=settings,
+            senders=senders,
+            agent=agent,
+        )

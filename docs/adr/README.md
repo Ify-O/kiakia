@@ -20,5 +20,6 @@ changed first, and an ADR explains why.**
 | [0010](0010-email-channel.md) | Email as the second live channel: IMAP in, SMTP out, only new mail, robots ignored | Accepted |
 | [0011](0011-triage-agent.md) | Triage agent: priority + suggested reply from Claude, read-only tools, a person always sends | Accepted |
 | [0013](0013-mcp-server.md) | MCP server: six tools for AI assistants over local stdio; assistants propose, only a person sends | Accepted (revised) |
+| [0014](0014-encryption-at-rest.md) | Encrypt contact details (AES-256-GCM, Keychain master key), blind indexes, least-privilege role, retention | Accepted |
 
 Template: Status · Context · Decision · Consequences.

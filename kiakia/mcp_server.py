@@ -54,6 +54,7 @@ from kiakia.domain.models import (
     StoredMessage,
     Triage,
 )
+from kiakia.infrastructure.logs import setup_logging
 
 PREVIEW_CHARS = 500  # long messages are trimmed in lists; read_conversation shows them whole
 
@@ -409,7 +410,7 @@ def build_server(
 
 
 def main() -> None:
-    logging.basicConfig(stream=sys.stderr, level=logging.WARNING)  # stdout is for the protocol
+    setup_logging(logging.WARNING, sys.stderr)  # stdout is for the protocol; logs are redacted (SEC-10)
     try:
         settings = load_settings(require_telegram=False)
     except ConfigError as e:

@@ -41,6 +41,11 @@ Then open http://localhost:5173. Ctrl+C stops everything.
   calls from other websites are refused. Scripts can send it as `X-Kiakia-Token`.
 - **Paid triage has a daily budget:** `TRIAGE_DAILY_LIMIT` (default 200 Claude runs a day). After
   that, triage says so and you write replies yourself until tomorrow. The free agent has no limit.
+- **Customers' details are encrypted** ([ADR 0014](docs/adr/0014-encryption-at-rest.md)): names,
+  phones and emails they give you are stored with AES-256-GCM; the master key is in your macOS
+  Keychain ("Kiakia master key"), so keep your Keychain backed up. The app connects to the database
+  as a limited role, old records are deleted on a schedule, and logs never contain customer details.
+  Turn on FileVault: it protects the messages too.
 - **Kia's desktop alerts** only say how many customers are waiting. Tick *Names in alerts* in Kia if
   you want names and messages on your lock screen.
 
