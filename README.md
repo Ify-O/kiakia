@@ -57,6 +57,46 @@ Details, privacy and safety: [docs/adr/0011-triage-agent.md](docs/adr/0011-triag
 - **Inbox:** *Waiting → 🧭 Most important first*. API: `GET/POST /v1/conversations/{id}/triage`,
   `GET /v1/conversations?sort=priority`. CLI: `uv run python -m kiakia.cli triage [--watch]`.
 
+## MCP server: use Kiakia from Claude Desktop, Cursor or ChatGPT (ADR 0013)
+
+An MCP server is "an API for AI assistants": the assistant sees Kiakia's tools and calls them when
+you ask things like *"who is waiting, and what should I say to them?"*. It's free: no API key, your
+assistant's own plan pays for the model. Details and privacy: [docs/adr/0013-mcp-server.md](docs/adr/0013-mcp-server.md).
+
+| Tool | What it does |
+|---|---|
+| `list_waiting_conversations` | who is waiting, most important first |
+| `read_conversation` | the messages of one chat |
+| `get_suggested_reply` | priority, reason and a draft reply (the triage agent) |
+| `send_reply` | sends a reply: **your assistant asks you first, every time** |
+| `find_customers` | find a customer by name, with their chats (never phone or email) |
+| `inbox_stats` | waiting count, response rate, median first-reply time |
+
+**Set up Claude Desktop** (the database must be running: `docker compose up -d`):
+
+1. Find two paths: `which uv` and `pwd` (inside this folder).
+2. In Claude Desktop: *Settings → Developer → Edit Config*. Add this to `claude_desktop_config.json`
+   (keep anything already there) and put in your two paths:
+   ```json
+   {
+     "mcpServers": {
+       "kiakia": {
+         "command": "/ABSOLUTE/PATH/TO/uv",
+         "args": ["--directory", "/ABSOLUTE/PATH/TO/kiakia", "run", "python", "-m", "kiakia.mcp_server"]
+       }
+     }
+   }
+   ```
+   To try it on the fake demo customers instead, add
+   `"env": {"KIAKIA_DEMO": "1", "POSTGRES_DB": "kiakia_demo"}` next to `"args"` (start demo mode once
+   first so the demo database exists; replies then go nowhere).
+3. Quit Claude Desktop completely (⌘Q) and open it again. If macOS asks whether Claude may use your
+   Documents folder, allow it. The tools appear under the 🔨 / *Search and tools* menu.
+4. Ask: *"Who is waiting on Kiakia? Suggest a reply for the most important one."*
+
+Test it without any assistant: `npx @modelcontextprotocol/inspector uv run python -m kiakia.mcp_server`.
+Code: [kiakia/mcp_server.py](kiakia/mcp_server.py); tests: [tests/integration/test_mcp_server.py](tests/integration/test_mcp_server.py).
+
 ## Email channel (ADR 0010)
 
 Customers can also write to the business by email; replies from the inbox go out by email.
