@@ -91,20 +91,40 @@ uv run --quiet python -m kiakia.cli secure-data
 
 # --- 2. App processes -----------------------------------------------------
 pids=()
-cleanup() { say $'\n■ Stopping Kiakia…'; kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
+cleanup() {
+  say $'\n■ Stopping Kiakia…'
+  for p in "${pids[@]}"; do pkill -P "$p" 2>/dev/null || true; kill "$p" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+}
 trap cleanup EXIT INT TERM
+
+# Background workers restart by themselves if they stop (review ERR-9): after 5 s, then 10, 20 …
+# up to 60 s. Exit code 2 means retrying can't help (wrong settings, a refused token or
+# password), so we say so and leave it stopped instead of looping.
+supervise() {
+  local name=$1; shift
+  local delay=5 code
+  while true; do
+    "$@" && code=0 || code=$?
+    if [[ $code == 2 ]]; then say "✖ $name stopped: fix the error above, then restart Kiakia."; return; fi
+    say "⚠ $name stopped (exit $code); restarting in ${delay} s…"
+    sleep "$delay"
+    delay=$(( delay * 2 > 60 ? 60 : delay * 2 ))
+  done
+}
 
 say "▶ API on http://localhost:8000 …"
 uv run --quiet uvicorn kiakia.api.app:create_app_from_env --factory --host 127.0.0.1 --port 8000 --log-level warning &
-pids+=($!)
+api_pid=$!
+pids+=($api_pid)
 
 if [[ $DEMO == 0 ]]; then
   say "▶ Live Telegram watcher…"
-  uv run --quiet python -m kiakia.cli watch &
+  supervise "Telegram watcher" uv run --quiet python -m kiakia.cli watch &
   pids+=($!)
   if [[ -n "${EMAIL_ADDRESS:-}" ]]; then
     say "▶ Live email watcher ($EMAIL_ADDRESS)…"
-    uv run --quiet python -m kiakia.cli watch --channel email &
+    supervise "Email watcher" uv run --quiet python -m kiakia.cli watch --channel email &
     pids+=($!)
   fi
 fi
@@ -116,14 +136,15 @@ if [[ "${TRIAGE_AGENT:-auto}" != "off" ]]; then
     which="Claude"
   fi
   say "▶ Triage agent ($which): priorities + suggested replies, never sends (ADR 0011)…"
-  uv run --quiet python -m kiakia.cli triage --watch &
+  supervise "Triage agent" uv run --quiet python -m kiakia.cli triage --watch &
   pids+=($!)
 fi
 
 say "▶ Web app…"
 [[ -d web/node_modules ]] || npm --prefix web install --silent
 npm --prefix web run dev --silent -- --port 5173 --strictPort >/dev/null &
-pids+=($!)
+web_pid=$!
+pids+=($web_pid)
 
 # Only say "running" once both answer (the API checks the database in /health)
 for _ in $(seq 1 30); do curl -sf -o /dev/null http://localhost:8000/health && break; sleep 1; done
@@ -136,4 +157,9 @@ else
   say "⚡ Kiakia is running: open http://localhost:5173  (new Telegram${EMAIL_ADDRESS:+ and email} messages appear live)"
 fi
 say "   API docs: http://localhost:8000/docs   ·   Press Ctrl+C to stop everything."
-wait
+# If the API or the web app stops, say so and stop everything, instead of leaving a half-working
+# Kiakia that looks fine (macOS bash 3.2 has no `wait -n`, so we check every 2 s).
+while kill -0 "$api_pid" 2>/dev/null && kill -0 "$web_pid" 2>/dev/null; do sleep 2; done
+kill -0 "$api_pid" 2>/dev/null || say "✖ The API stopped: see the error above."
+kill -0 "$web_pid" 2>/dev/null || say "✖ The web app stopped: see the error above."
+exit 1

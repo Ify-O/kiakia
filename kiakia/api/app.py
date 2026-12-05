@@ -35,7 +35,6 @@ from kiakia.domain.models import (
     ExportLayout,
     FeedFilter,
     Period,
-    TriageView,
 )
 from kiakia.domain.ports import MessageSender, TriageAgent
 from kiakia.infrastructure.logs import setup_logging
@@ -246,9 +245,20 @@ def create_app(
     @api.post(
         "/v1/conversations/{conversationId}/triage", response_model=TriageOut, response_model_by_alias=True
     )
-    def run_triage(services: ServicesDep, conversation_id: ConversationId) -> TriageOut:
-        triage = services.triage_conversation().run(conversation_id)
-        return TriageOut.from_view(TriageView(triage=triage, up_to_date=True))
+    def run_triage(conversation_id: ConversationId) -> TriageOut:
+        # Three short steps, not one long one (review ERR-11): the pooled connection is given
+        # back while the agent thinks, so a slow AI call can't use up the API's connections.
+        with pooled_app(pool, settings, senders, agent) as services:
+            use_case = services.triage_conversation()
+            prepared = use_case.prepare(conversation_id)
+        try:
+            decision, steps = use_case.decide(prepared)
+        except BaseException as exc:
+            with pooled_app(pool, settings, senders, agent) as services:
+                services.triage_conversation().fail(prepared, exc)
+            raise
+        with pooled_app(pool, settings, senders, agent) as services:
+            return TriageOut.from_view(services.triage_conversation().save(prepared, decision, steps))
 
     # ---------- Replies proposed by AI assistants (ADR 0013) ----------
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kiakia API
-  version: 1.7.0
+  version: 1.8.0
   summary: Every customer, answered fast.
   description: |
     The contract for Kiakia, a single inbox for small businesses that sell through chat.
@@ -317,10 +317,13 @@ paths:
       tags: [Triage]
       summary: Ask the agent to triage this conversation now
       description: |
-        Runs the triage agent on a **waiting** conversation and stores the result, replacing any
-        earlier triage. Nothing is sent to the customer: the suggested reply is only a suggestion.
-        Takes a few seconds. 409 (`not-waiting`) if nobody is waiting; 502 if the agent couldn't finish;
-        503 if the agent isn't set up or Anthropic's API is unavailable.
+        Runs the triage agent on a **waiting** conversation and stores the result, replacing an
+        earlier triage unless that one is based on a newer customer message. Nothing is sent to the
+        customer: the suggested reply is only a suggestion. Takes a few seconds. `upToDate` is false
+        if the customer wrote again while the agent was thinking. 409 `not-waiting` if nobody is
+        waiting, 409 `triage-in-progress` if the agent is already working on this conversation (try
+        again shortly); 502 if the agent couldn't finish; 503 if the agent isn't set up, today's
+        budget is used up, or Anthropic's API is unavailable.
       responses:
         "200":
           description: The new triage.

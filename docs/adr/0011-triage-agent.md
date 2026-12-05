@@ -54,3 +54,20 @@ again and again. Week 3 asks for an agent inside the product that makes it smart
 - The suggestion can be wrong; that's why it's a suggestion. The reason is shown, so the owner can
   see *why* something is marked urgent.
 - Later: learn from the replies the owner actually sends; triage in a background job queue.
+
+## Revision (05/12/2026): runs that heal themselves (review ERR-7 to ERR-12, ARC-1)
+- **One run at a time per conversation.** A run claims the conversation (table `triage_runs`,
+  migration 0012). A second request gets 409 `triage-in-progress`. A crashed run's claim expires
+  after 5 minutes.
+- **Newest wins.** A result is only stored if no stored triage is based on a newer customer message,
+  and `POST /triage` returns `upToDate: false` if the customer wrote while the agent was thinking.
+- **Failures wait.** A run that fails is retried after 1, 2, 4 … minutes (at most a day), or at once
+  when the customer writes again. The wait is in the database, so failed chats can't fill every
+  pass of the watcher and starve newer customers, and it survives a restart.
+- **No connection held while thinking.** The agent reads a snapshot (this chat and up to 4 of the
+  customer's others, 50 messages each, plus the profile) and then runs without the database. The API
+  gives its pooled connection back during the AI call.
+- **Workers restart.** The watchers log unexpected errors and carry on; `scripts/start.sh` restarts a
+  stopped worker (5 s, 10 s … 60 s) unless it exits with 2 (wrong settings or a refused password).
+  Only a refused email sign-in is permanent; other mail server refusals are retried.
+- **MCP server** opens one small pool and one agent at start, not per tool call.

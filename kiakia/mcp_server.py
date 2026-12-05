@@ -29,7 +29,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from kiakia.application.proposals import ProposalView
-from kiakia.bootstrap import Services, app
+from kiakia.bootstrap import Services, api_pool, default_agent, pooled_app
 from kiakia.config import ConfigError, load_settings
 from kiakia.domain.drafts import MAX_LENGTH, draft_warnings
 from kiakia.domain.errors import (
@@ -43,6 +43,7 @@ from kiakia.domain.errors import (
     SourceRejectedRequest,
     SourceUnavailable,
     StorageUnavailable,
+    TriageInProgress,
 )
 from kiakia.domain.models import (
     ConversationFilter,
@@ -237,6 +238,8 @@ def _tool_errors() -> Iterator[None]:
         raise ToolError(f"Invalid input: {e}") from e
     except NothingToTriage as e:
         raise ToolError(f"{e} The customer has already been answered.") from e
+    except TriageInProgress as e:
+        raise ToolError(f"{e} Call get_suggested_reply again in a minute.") from e
     except (AgentUnavailable, AgentFailed) as e:
         raise ToolError(f"The triage agent couldn't make a suggestion: {e} Draft a reply yourself.") from e
     except (SourceRejectedRequest, SourceUnavailable) as e:
@@ -322,7 +325,7 @@ def build_server(
                     view = None  # never triaged (a missing conversation is reported just below)
                 if view is not None and view.up_to_date:
                     return _suggestion(view.triage, just_triaged=False)
-            return _suggestion(s.triage_conversation().run(conversation_id), just_triaged=True)
+            return _suggestion(s.triage_conversation().run(conversation_id).triage, just_triaged=True)
 
     @server.tool(
         title="Propose a reply for the owner to send",
@@ -416,7 +419,14 @@ def main() -> None:
     except ConfigError as e:
         print(f"kiakia-mcp: {e}", file=sys.stderr)
         raise SystemExit(2) from None
-    build_server(lambda: app(settings)).run("stdio")
+    # Built once, not per tool call (review ARC-1): a small pool, the agent, and no senders at all,
+    # because no MCP tool can send (ADR 0013).
+    pool = api_pool(settings, max_size=2)
+    agent = default_agent(settings)
+    try:
+        build_server(lambda: pooled_app(pool, settings, {}, agent)).run("stdio")
+    finally:
+        pool.close()
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from kiakia.domain.errors import (
     SourceRejectedRequest,
     SourceUnavailable,
     StorageUnavailable,
+    TriageInProgress,
 )
 
 log = logging.getLogger(__name__)
@@ -168,6 +169,10 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(NothingToTriage)
     async def on_nothing_to_triage(request: Request, exc: NothingToTriage) -> JSONResponse:
         return problem(request, 409, "not-waiting", "Nobody is waiting in this conversation", str(exc))
+
+    @app.exception_handler(TriageInProgress)
+    async def on_triage_in_progress(request: Request, exc: TriageInProgress) -> JSONResponse:
+        return problem(request, 409, "triage-in-progress", "The agent is already on it", str(exc))
 
     @app.exception_handler(AgentUnavailable)
     async def on_agent_unavailable(request: Request, exc: AgentUnavailable) -> JSONResponse:

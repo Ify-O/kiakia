@@ -21,7 +21,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from kiakia.adapters.crypto.fields import UnencryptedForTests
-from kiakia.domain.errors import ConcurrentChange, IdempotencyConflict, StorageUnavailable
+from kiakia.domain.errors import ConcurrentChange, IdempotencyConflict, NotFound, StorageUnavailable
 from kiakia.domain.models import (
     Category,
     Channel,
@@ -140,6 +140,7 @@ WITH conv0 AS (
            unanswered.waiting_since,
            unanswered.unanswered_count,
            latest.preview,
+           latest.latest_in_id,
            tr.priority AS triage_priority
     FROM conversations cv
     JOIN contacts ct ON ct.id = cv.contact_id
@@ -191,10 +192,16 @@ _WAITING_LIST = (
 )
 _WAITING_SQL = _CONVERSATIONS_CTE + _WAITING_LIST
 # Waiting, and no up-to-date triage yet, longest waiting first (ADR 0011).
-_NEEDING_TRIAGE_LIST = (
-    "SELECT id FROM conv WHERE waiting AND triage_priority IS NULL "
-    "ORDER BY waiting_since ASC, id ASC LIMIT %s"
-)
+# Leaves out conversations being triaged now (a claim younger than 5 minutes) and those that
+# failed on this same customer message and are still in their wait (review ERR-7).
+_NEEDING_TRIAGE_LIST = """
+SELECT conv.id FROM conv
+LEFT JOIN triage_runs r ON r.conversation_id = conv.id
+WHERE conv.waiting AND conv.triage_priority IS NULL
+  AND (r.claimed_at IS NULL OR r.claimed_at < now() - interval '5 minutes')
+  AND NOT (r.failed_on_message_id IS NOT DISTINCT FROM conv.latest_in_id AND r.retry_after > now())
+ORDER BY conv.waiting_since ASC, conv.id ASC LIMIT %s
+"""
 _NEEDING_TRIAGE = _CONVERSATIONS_CTE + _NEEDING_TRIAGE_LIST
 _LATEST_CUSTOMER_MESSAGE = (
     "SELECT id FROM messages WHERE conversation_id = %s AND direction = 'in' "
@@ -208,7 +215,33 @@ ON CONFLICT (conversation_id) DO UPDATE SET
     based_on_message_id = EXCLUDED.based_on_message_id, priority = EXCLUDED.priority,
     reason = EXCLUDED.reason, category = EXCLUDED.category, suggested_reply = EXCLUDED.suggested_reply,
     agent = EXCLUDED.agent, steps = EXCLUDED.steps, created_at = EXCLUDED.created_at
+-- Never replace a triage based on a newer customer message with an older one (review ERR-8).
+WHERE triage_results.based_on_message_id <= EXCLUDED.based_on_message_id
+RETURNING conversation_id
 """
+# Take the conversation unless another run claimed it less than 5 minutes ago (a crashed run's
+# claim simply expires).
+_CLAIM_TRIAGE = """
+INSERT INTO triage_runs (conversation_id, claimed_at) VALUES (%s, now())
+ON CONFLICT (conversation_id) DO UPDATE SET claimed_at = now()
+WHERE triage_runs.claimed_at IS NULL OR triage_runs.claimed_at < now() - interval '5 minutes'
+RETURNING conversation_id
+"""
+_RELEASE_TRIAGE_OK = (
+    "UPDATE triage_runs SET claimed_at = NULL, failed_on_message_id = NULL, failures = 0, "
+    "retry_after = NULL WHERE conversation_id = %s"
+)
+# 1, 2, 4, 8 ... minutes, at most a day. The count restarts when it fails on a newer message.
+_RELEASE_TRIAGE_FAILED = """
+UPDATE triage_runs SET claimed_at = NULL,
+    failures = CASE WHEN failed_on_message_id IS NOT DISTINCT FROM %(m)s THEN failures + 1 ELSE 1 END,
+    failed_on_message_id = %(m)s
+WHERE conversation_id = %(c)s
+RETURNING failures
+"""
+_SET_RETRY_AFTER = (
+    "UPDATE triage_runs SET retry_after = now() + make_interval(mins => %s) WHERE conversation_id = %s"
+)
 _TRIAGE_BY_CONVERSATION = (
     "SELECT conversation_id, based_on_message_id, priority, reason, category, suggested_reply, agent, "
     "steps, created_at FROM triage_results WHERE conversation_id = %s"
@@ -993,23 +1026,46 @@ class PostgresStore:
             row = cur.fetchone()
         return int(row[0]) if row else None
 
-    def save_triage(self, triage: Triage) -> None:
+    def save_triage(self, triage: Triage) -> bool:
         d = triage.decision
-        with self._conn.cursor() as cur:
-            cur.execute(
-                _UPSERT_TRIAGE,
-                (
-                    triage.conversation_id,
-                    triage.based_on_message_id,
-                    d.priority.value,
-                    _text(d.reason),
-                    d.category.value,
-                    _text(d.suggested_reply),
-                    triage.agent,
-                    triage.steps,
-                    triage.created_at,
-                ),
-            )
+        try:
+            with self._conn.transaction(), self._conn.cursor() as cur:
+                cur.execute(
+                    _UPSERT_TRIAGE,
+                    (
+                        triage.conversation_id,
+                        triage.based_on_message_id,
+                        d.priority.value,
+                        _text(d.reason),
+                        d.category.value,
+                        _text(d.suggested_reply),
+                        triage.agent,
+                        triage.steps,
+                        triage.created_at,
+                    ),
+                )
+                return cur.fetchone() is not None
+        except psycopg.errors.ForeignKeyViolation:
+            raise NotFound(f"Conversation {triage.conversation_id} no longer exists.") from None
+
+    def claim_triage(self, conversation_id: int) -> bool:
+        try:
+            with self._conn.transaction(), self._conn.cursor() as cur:
+                cur.execute(_CLAIM_TRIAGE, (conversation_id,))
+                return cur.fetchone() is not None
+        except psycopg.errors.ForeignKeyViolation:
+            raise NotFound(f"Conversation {conversation_id} does not exist.") from None
+
+    def release_triage(self, conversation_id: int, failed_on: int | None) -> None:
+        with self._conn.transaction(), self._conn.cursor() as cur:
+            if failed_on is None:
+                cur.execute(_RELEASE_TRIAGE_OK, (conversation_id,))
+                return
+            cur.execute(_RELEASE_TRIAGE_FAILED, {"m": failed_on, "c": conversation_id})
+            row = cur.fetchone()
+            if row is not None:
+                minutes = min(2 ** (int(row[0]) - 1), 1440)
+                cur.execute(_SET_RETRY_AFTER, (minutes, conversation_id))
 
     def get_triage(self, conversation_id: int) -> Triage | None:
         with self._conn.cursor() as cur:

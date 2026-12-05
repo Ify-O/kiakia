@@ -65,7 +65,7 @@ async function loadTriage(conversationId: number): Promise<Triage | null> {
   try {
     return unwrap(await api.POST("/v1/conversations/{conversationId}/triage", path));
   } catch (err) {
-    if (err instanceof ApiProblem) return null; // triage off (503), agent failed (502), not waiting (409)
+    if (err instanceof ApiProblem) return null; // triage off (503), agent failed (502), not waiting or already running (409)
     throw err;
   }
 }

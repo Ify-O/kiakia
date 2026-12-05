@@ -248,14 +248,25 @@ class TriageAgent(Protocol):
 class TriageStore(Protocol):
     def latest_customer_message_id(self, conversation_id: int) -> int | None: ...
 
-    def save_triage(self, triage: Triage) -> None:
-        """Store it, replacing the conversation's earlier triage."""
+    def save_triage(self, triage: Triage) -> bool:
+        """Store it, replacing an earlier triage, unless the stored one is based on a NEWER
+        customer message (then nothing changes and it returns False)."""
+        ...
+
+    def claim_triage(self, conversation_id: int) -> bool:
+        """Mark it as being triaged; False if another run holds a fresh claim (a few minutes)."""
+        ...
+
+    def release_triage(self, conversation_id: int, failed_on: int | None) -> None:
+        """End the claim. `failed_on` = the customer message the agent failed on: the
+        conversation then waits (1, 2, 4 … minutes, up to a day) unless the customer writes again."""
         ...
 
     def get_triage(self, conversation_id: int) -> Triage | None: ...
 
     def conversations_needing_triage(self, limit: int) -> list[int]:
-        """Waiting conversations without an up-to-date triage, longest waiting first."""
+        """Waiting conversations without an up-to-date triage, longest waiting first, leaving out
+        those being triaged now or in their wait after a failure."""
         ...
 
 

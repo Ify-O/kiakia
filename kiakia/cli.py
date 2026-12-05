@@ -26,7 +26,7 @@ from kiakia.application.watch import WatchMessages
 from kiakia.bootstrap import app
 from kiakia.config import ConfigError, Settings, load_settings
 from kiakia.demo_seed import seed
-from kiakia.domain.errors import AgentUnavailable, KiakiaError, StorageUnavailable
+from kiakia.domain.errors import AgentUnavailable, KiakiaError, SourceRejectedRequest, StorageUnavailable
 from kiakia.domain.models import Channel, Priority, Triage
 from kiakia.infrastructure.logs import setup_logging
 
@@ -119,6 +119,8 @@ def cmd_waiting(args: argparse.Namespace) -> None:
         )
 
 
+log = logging.getLogger("kiakia.cli")
+
 _PRIORITY_ICON = {Priority.URGENT: "🔴", Priority.HIGH: "🟠", Priority.NORMAL: "🔵", Priority.LOW: "⚪"}
 
 
@@ -159,13 +161,22 @@ def cmd_triage(args: argparse.Namespace) -> None:
                 except AgentUnavailable as exc:
                     delay = min(300.0, delay * 2)  # e.g. no API key or rate limited: back off
                     print(f"⚠ {exc} Retrying in {delay:.0f} s.", file=sys.stderr, flush=True)
-                except StorageUnavailable as exc:
+                except Exception as exc:
+                    # A database problem, or anything unexpected (review ERR-9): never stop for good.
                     delay = min(60.0, delay * 2)
-                    print(
-                        f"⚠ Database problem ({exc}); retrying in {delay:.0f} s.", file=sys.stderr, flush=True
-                    )
+                    if isinstance(exc, StorageUnavailable):
+                        print(
+                            f"⚠ Database problem ({exc}); retrying in {delay:.0f} s.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    else:
+                        log.exception("Unexpected error in the triage agent; retrying in %.0f s", delay)
                     time.sleep(delay)
-                    triage = fresh_pass()
+                    try:
+                        triage = fresh_pass()
+                    except Exception as again:
+                        print(f"⚠ Still can't start a pass ({again}).", file=sys.stderr, flush=True)
                     continue
                 time.sleep(delay)
         except KeyboardInterrupt:
@@ -224,7 +235,9 @@ def main(argv: list[str] | None = None) -> int:
         args.func(args)
     except (KiakiaError, ConfigError) as exc:
         print(f"Error: {exc}", file=sys.stderr)  # clear message, no stack trace, no secrets
-        return 1
+        # 2 = retrying can't help (bad settings, a refused token or password): start.sh then stops
+        # restarting it. 1 = maybe temporary: start.sh starts it again (review ERR-9).
+        return 2 if isinstance(exc, (ConfigError, SourceRejectedRequest)) else 1
     return 0
 
 

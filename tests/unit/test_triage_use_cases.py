@@ -21,6 +21,7 @@ from kiakia.domain.errors import (
     InvalidInput,
     NotFound,
     NothingToTriage,
+    TriageInProgress,
 )
 from kiakia.domain.models import (
     Category,
@@ -80,6 +81,8 @@ class FakeStore:
             2: [message(4, 2, "Secret stuff from another customer")],
         }
         self.triages = {}
+        self.claimed = set()
+        self.failed = {}
 
     # ConversationQuery
     def get_conversation(self, cid):
@@ -115,17 +118,40 @@ class FakeStore:
         return ins[-1] if ins else None
 
     def save_triage(self, triage):
+        stored = self.triages.get(triage.conversation_id)
+        if stored is not None and stored.based_on_message_id > triage.based_on_message_id:
+            return False  # never replace a newer triage with an older one (ERR-8)
         self.triages[triage.conversation_id] = triage
+        return True
 
     def get_triage(self, cid):
         return self.triages.get(cid)
 
+    def claim_triage(self, cid):
+        if cid in self.claimed:
+            return False
+        self.claimed.add(cid)
+        return True
+
+    def release_triage(self, cid, failed_on):
+        self.claimed.discard(cid)
+        if failed_on is None:
+            self.failed.pop(cid, None)
+        else:
+            self.failed[cid] = failed_on  # waits (the real store: 1, 2, 4 … minutes)
+
     def conversations_needing_triage(self, limit):
-        return [
-            cid
-            for cid, s in self.conversations.items()
-            if s.status is ConversationStatus.WAITING and cid not in self.triages
-        ][:limit]
+        def needs(cid, s):
+            latest = self.latest_customer_message_id(cid)
+            triage = self.triages.get(cid)
+            return (
+                s.status is ConversationStatus.WAITING
+                and (triage is None or triage.based_on_message_id != latest)
+                and cid not in self.claimed
+                and self.failed.get(cid) != latest
+            )
+
+        return [cid for cid, s in self.conversations.items() if needs(cid, s)][:limit]
 
 
 def use_case(store, agent=None):
@@ -137,7 +163,9 @@ def use_case(store, agent=None):
 
 def test_triage_is_stored_with_the_newest_customer_message():
     store = FakeStore()
-    t = use_case(store).run(1)
+    view = use_case(store).run(1)
+    assert view.up_to_date
+    t = view.triage
     assert t.decision.priority is Priority.URGENT  # "where is my bag"
     assert t.based_on_message_id == 3
     assert t.agent == "rules"
@@ -169,6 +197,64 @@ def test_clean_decision_trims_and_checks():
         clean_decision(replace(d, suggested_reply="   "))
     with pytest.raises(AgentFailed):
         clean_decision(replace(d, suggested_reply="x" * 5000))
+
+
+# ---------- One run at a time, newest wins, no connection held while thinking (ERR-7/8/11/12) ----
+
+
+def test_a_second_run_on_the_same_conversation_is_refused_while_the_first_thinks():
+    store = FakeStore()
+    uc = use_case(store)
+    prepared = uc.prepare(1)
+    with pytest.raises(TriageInProgress):
+        uc.run(1)
+    decision, steps = uc.decide(prepared)
+    uc.save(prepared, decision, steps)
+    assert uc.run(1).up_to_date  # the claim was released
+
+
+def test_an_older_result_never_replaces_a_newer_one():
+    store = FakeStore()
+    uc = use_case(store)
+    old = uc.prepare(1)
+    old_decision, steps = uc.decide(old)
+    uc.save(old, old_decision, steps)  # releases the claim
+    store.messages[1].append(message(9, 1, "Hello?? I want a refund", minutes=10))
+    newer = uc.run(1).triage
+    assert newer.based_on_message_id == 9
+    stale = replace(old, latest_message_id=3)
+    store.claimed.add(1)  # as if the old run still held its claim
+    view = uc.save(stale, old_decision, steps)
+    assert store.triages[1] == newer and view.triage == newer
+    assert 1 not in store.claimed
+
+
+def test_up_to_date_is_false_when_the_customer_wrote_while_the_agent_thought():
+    store = FakeStore()
+    uc = use_case(store)
+    prepared = uc.prepare(1)
+    decision, steps = uc.decide(prepared)
+    store.messages[1].append(message(9, 1, "Also, do you deliver?", minutes=10))
+    view = uc.save(prepared, decision, steps)
+    assert not view.up_to_date and view.triage.based_on_message_id == 3
+
+
+def test_a_failed_run_releases_the_claim_and_remembers_the_failure():
+    store = FakeStore()
+    with pytest.raises(AgentFailed):
+        use_case(store, FlakyAgent(fail_on={1})).run(1)
+    assert 1 not in store.claimed and store.failed[1] == 3
+    assert store.conversations_needing_triage(10) == [2]  # waits instead of starving others (ERR-7)
+
+
+def test_the_agent_works_from_a_snapshot_not_the_database():
+    store = FakeStore()
+    prepared = use_case(store).prepare(1)
+    store.messages[1] = []  # the database changes while it thinks: the snapshot doesn't
+    assert "Where is my bag?" in prepared.tools.read_messages(1, 20)
+    with pytest.raises(InvalidInput):
+        prepared.tools.read_messages(2, 20)  # Bayo's chat is not in Ada's snapshot
+    assert "+234" not in prepared.tools.customer_profile()
 
 
 # ---------- The tools: limited to ONE customer, no contact details ----------
@@ -280,7 +366,7 @@ def test_demo_agent_rules(text, priority, category):
         message(2, 1, "ok", Direction.OUT, 1),
         message(3, 1, text, minutes=2),
     ]
-    t = use_case(store).run(1)
+    t = use_case(store).run(1).triage
     assert (t.decision.priority, t.decision.category) == (priority, category)  # only after our last reply
 
 

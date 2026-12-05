@@ -256,10 +256,10 @@ def app(
         conn.close()  # W10: never leak a connection
 
 
-def api_pool(settings: Settings) -> ConnectionPool[psycopg.Connection]:
-    """The web API's connection pool. Close it when the API stops."""
+def api_pool(settings: Settings, max_size: int = 10) -> ConnectionPool[psycopg.Connection]:
+    """A connection pool for the web API or the MCP server. Close it when they stop."""
     user, password = settings.db_login()
-    return open_pool(settings.db_host, settings.db_port, user, password, settings.db_name)
+    return open_pool(settings.db_host, settings.db_port, user, password, settings.db_name, max_size=max_size)
 
 
 @contextmanager

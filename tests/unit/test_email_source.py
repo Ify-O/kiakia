@@ -8,7 +8,7 @@ from typing import ClassVar
 import pytest
 
 from kiakia.adapters.email import mailbox as mailbox_module
-from kiakia.adapters.email.mailbox import FetchedEmail, ImapMailbox, parse_internaldate
+from kiakia.adapters.email.mailbox import FetchedEmail, ImapMailbox, imap_errors, parse_internaldate
 from kiakia.adapters.email.source import EmailSource, parse_cursor
 from kiakia.domain.errors import SourceRejectedRequest, SourceUnavailable
 
@@ -218,6 +218,14 @@ def test_wrong_app_password_is_a_permanent_error_and_closes_the_connection(fake_
         ImapMailbox("imap.example.com", 993, SHOP, "wrong-password")
     assert "wrong-password" not in str(caught.value)
     assert fake_imap.instances[0].logged_out
+
+
+def test_other_refusals_are_temporary():
+    # Only a refused sign-in stops the watcher; a busy or briefly locked mailbox is retried (ERR-10).
+    with pytest.raises(SourceUnavailable, match="refused"), imap_errors("check for new mail"):
+        raise imaplib.IMAP4.error("SEARCH: NO [UNAVAILABLE] try later")
+    with pytest.raises(SourceRejectedRequest), imap_errors("sign in", permanent=True):
+        raise imaplib.IMAP4.error("LOGIN failed")
 
 
 def test_cannot_connect_is_temporary(monkeypatch):

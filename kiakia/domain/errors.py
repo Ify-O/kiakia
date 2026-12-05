@@ -85,5 +85,9 @@ class NothingToTriage(KiakiaError):
     """Nobody is waiting in this conversation, so there is nothing to triage (-> 409)."""
 
 
+class TriageInProgress(KiakiaError):
+    """Another run of the agent is working on this conversation right now (-> 409)."""
+
+
 class AgentFailed(KiakiaError):
     """The triage agent ran but couldn't produce a valid decision (-> 502). Trying again may work."""

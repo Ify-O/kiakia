@@ -126,3 +126,64 @@ def test_budget_counts_runs_per_day_and_agent_and_stops_at_the_limit(conn):
     assert store.use_run("claude", tomorrow, 2) is True
     assert store.use_run("other-model", day, 2) is True
     assert store.use_run("claude", day, 0) is False
+
+
+# ---------- One run at a time, backoff after failures, newest wins (review ERR-7, ERR-8) ----------
+
+
+def test_a_claim_blocks_a_second_run_and_a_release_frees_it(store):
+    cid = ids_by_name(store)["Customer 0"]
+    assert store.claim_triage(cid)
+    assert not store.claim_triage(cid)
+    assert cid not in store.conversations_needing_triage(10)  # being triaged right now
+    store.release_triage(cid, failed_on=None)
+    assert store.claim_triage(cid)
+
+
+def test_a_stale_claim_expires(store, conn):
+    cid = ids_by_name(store)["Customer 0"]
+    store.claim_triage(cid)
+    with conn.cursor() as cur:  # as if that run crashed 6 minutes ago
+        cur.execute("UPDATE triage_runs SET claimed_at = now() - interval '6 minutes'")
+    assert cid in store.conversations_needing_triage(10)
+    assert store.claim_triage(cid)
+
+
+def test_a_failure_waits_longer_each_time_until_the_customer_writes_again(store, conn):
+    names = ids_by_name(store)
+    cid = names["Customer 0"]
+    latest = store.latest_customer_message_id(cid)
+    waits = []
+    for _ in range(3):
+        store.claim_triage(cid)
+        store.release_triage(cid, failed_on=latest)
+        with conn.cursor() as cur:
+            cur.execute("SELECT round(extract(epoch FROM retry_after - now()) / 60) FROM triage_runs")
+            waits.append(int(cur.fetchone()[0]))
+    assert waits == [1, 2, 4]
+    # The failed chat no longer takes a place in every pass, so newer customers get triaged.
+    assert store.conversations_needing_triage(2) == [names["Customer 1"], names["Customer 2"]]
+    store.save_messages([msg(PEOPLE[0], 2, 40)])  # a new message: try again straight away
+    assert cid in store.conversations_needing_triage(10)
+
+
+def test_an_older_result_does_not_replace_a_newer_one(store):
+    cid = ids_by_name(store)["Customer 0"]
+    first = store.latest_customer_message_id(cid)
+    store.save_messages([msg(PEOPLE[0], 2, 40)])
+    newer = store.latest_customer_message_id(cid)
+    decision = TriageDecision(Priority.URGENT, "new", Category.ENQUIRY, "Hi!")
+    assert store.save_triage(Triage(cid, newer, decision, "demo", 1, T0))
+    old = TriageDecision(Priority.LOW, "old", Category.ENQUIRY, "Hi!")
+    assert not store.save_triage(Triage(cid, first, old, "demo", 1, T0))
+    assert store.get_triage(cid).decision.reason == "new"
+
+
+def test_saving_for_a_deleted_conversation_is_not_found(store):
+    from kiakia.domain.errors import NotFound
+
+    decision = TriageDecision(Priority.LOW, "x", Category.ENQUIRY, "Hi!")
+    with pytest.raises(NotFound):
+        store.save_triage(Triage(999_999, 1, decision, "demo", 1, T0))
+    with pytest.raises(NotFound):
+        store.claim_triage(999_999)
