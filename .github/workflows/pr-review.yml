@@ -77,7 +77,7 @@ jobs:
         if: steps.key.outputs.enabled == 'true'
         id: claude
         # Pinned to a commit (v1.0.295): a third-party action gets the API key, so updates are on purpose.
-        uses: anthropics/claude-code-action@f8f6bd8a191a6caa2a7331e13c029c8b5503b065
+        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
